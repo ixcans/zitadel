@@ -200,6 +200,7 @@ type Steps struct {
 	s76Users14LoginEqualityIndexes          *Users14LoginEqualityIndexes
 	s78UniqueConstraintOwners               *UniqueConstraintOwners
 	s80Users14InstanceResourceOwnerIndex    *Users14InstanceResourceOwnerIndex
+	s81SecurityPolicies3AddCIMD             *SecurityPolicies3AddClientIDMetadataDocument
 	s81CommandsToEventsClockTimestamp       *CommandsToEventsClockTimestamp
 	s82CurrentStatesInTxOrder               *CurrentStatesInTxOrder
 	BackfillUniqueConstraintOwners          *BackfillUniqueConstraintOwners
