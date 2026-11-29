@@ -173,6 +173,7 @@ func userInfoToOIDC(user *query.OIDCUserInfo, userInfoAssertion bool, scope []st
 				continue
 			}
 			out.UserInfoEmail = userInfoEmailToOIDC(user.User)
+			appendUnverifiedClaim(out, "email_verified", out.Email != "" && !bool(out.EmailVerified))
 		case oidc.ScopeProfile:
 			if !userInfoAssertion {
 				continue
@@ -183,6 +184,7 @@ func userInfoToOIDC(user *query.OIDCUserInfo, userInfoAssertion bool, scope []st
 				continue
 			}
 			out.UserInfoPhone = userInfoPhoneToOIDC(user.User)
+			appendUnverifiedClaim(out, "phone_number_verified", out.PhoneNumber != "" && !bool(out.PhoneNumberVerified))
 		case oidc.ScopeAddress:
 			if !userInfoAssertion {
 				continue
@@ -223,6 +225,15 @@ func userInfoEmailToOIDC(user *query.User) oidc.UserInfoEmail {
 		}
 	}
 	return oidc.UserInfoEmail{}
+}
+
+// appendUnverifiedClaim states a false verification claim explicitly. The
+// struct fields are omitempty, so a false value would otherwise be dropped and
+// a relying party could not tell an unverified value from a missing claim.
+func appendUnverifiedClaim(out *oidc.UserInfo, claim string, unverified bool) {
+	if unverified {
+		out.AppendClaims(claim, false)
+	}
 }
 
 func userInfoProfileToOidc(user *query.User, assetPrefix string) oidc.UserInfoProfile {
