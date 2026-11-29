@@ -10,18 +10,19 @@ import (
 	"github.com/zitadel/zitadel/internal/repository/user"
 )
 
-// supersedingEventTypes groups, per kind of code, the events which add a new code
-// or record that one was sent. Notifications without such a group are never superseded.
+// supersedingEventTypes groups, per kind of code, the events which add a new code.
+// Sent events are left out: the late sent event of an older code would otherwise
+// cancel the newest one. Notifications without such a group are never superseded.
 var supersedingEventTypes = [][]eventstore.EventType{
-	{user.UserV1InitialCodeAddedType, user.UserV1InitialCodeSentType, user.HumanInitialCodeAddedType, user.HumanInitialCodeSentType},
-	{user.UserV1EmailCodeAddedType, user.UserV1EmailCodeSentType, user.HumanEmailCodeAddedType, user.HumanEmailCodeSentType},
-	{user.UserV1PasswordCodeAddedType, user.UserV1PasswordCodeSentType, user.HumanPasswordCodeAddedType, user.HumanPasswordCodeSentType},
-	{user.UserV1PhoneCodeAddedType, user.UserV1PhoneCodeSentType, user.HumanPhoneCodeAddedType, user.HumanPhoneCodeSentType},
-	{user.HumanInviteCodeAddedType, user.HumanInviteCodeSentType},
-	{user.HumanOTPSMSCodeAddedType, user.HumanOTPSMSCodeSentType},
-	{user.HumanOTPEmailCodeAddedType, user.HumanOTPEmailCodeSentType},
-	{session.OTPSMSChallengedType, session.OTPSMSSentType},
-	{session.OTPEmailChallengedType, session.OTPEmailSentType},
+	{user.UserV1InitialCodeAddedType, user.HumanInitialCodeAddedType},
+	{user.UserV1EmailCodeAddedType, user.HumanEmailCodeAddedType},
+	{user.UserV1PasswordCodeAddedType, user.HumanPasswordCodeAddedType},
+	{user.UserV1PhoneCodeAddedType, user.HumanPhoneCodeAddedType},
+	{user.HumanInviteCodeAddedType},
+	{user.HumanOTPSMSCodeAddedType},
+	{user.HumanOTPEmailCodeAddedType},
+	{session.OTPSMSChallengedType},
+	{session.OTPEmailChallengedType},
 }
 
 type laterEvents struct {
@@ -43,7 +44,7 @@ func (l *laterEvents) Query() *eventstore.SearchQueryBuilder {
 	return l.query
 }
 
-// IsSuperseded reports whether a newer code was added to the aggregate, or one was sent,
+// IsSuperseded reports whether a newer code was added to the aggregate
 // since the notification of the event type was queued.
 func (n *NotificationQueries) IsSuperseded(ctx context.Context, aggregate *eventstore.Aggregate, eventType eventstore.EventType, queuedAt time.Time) (bool, error) {
 	for _, eventTypes := range supersedingEventTypes {
