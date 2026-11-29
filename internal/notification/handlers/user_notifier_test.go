@@ -2010,7 +2010,7 @@ func expectTemplateQueries(queries *mock.MockQueries, template string) {
 }
 
 func expectTemplateWithNotifyUserQueries(queries *mock.MockQueries, template string) {
-	queries.EXPECT().GetNotifyUserByID(gomock.Any(), gomock.Any(), gomock.Any()).Return(&query.NotifyUser{
+	queries.EXPECT().GetNotifyUserByID(gomock.Any(), true, gomock.Any()).Return(&query.NotifyUser{
 		ID:                 userID,
 		ResourceOwner:      orgID,
 		LastEmail:          lastEmail,
@@ -2023,7 +2023,7 @@ func expectTemplateWithNotifyUserQueries(queries *mock.MockQueries, template str
 }
 
 func expectTemplateWithNotifyUserQueriesSMS(queries *mock.MockQueries) {
-	queries.EXPECT().GetNotifyUserByID(gomock.Any(), gomock.Any(), gomock.Any()).Return(&query.NotifyUser{
+	queries.EXPECT().GetNotifyUserByID(gomock.Any(), true, gomock.Any()).Return(&query.NotifyUser{
 		ID:                 userID,
 		ResourceOwner:      orgID,
 		LastEmail:          lastEmail,

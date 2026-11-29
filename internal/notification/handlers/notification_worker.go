@@ -52,10 +52,21 @@ func (w *NotificationWorker) Work(ctx context.Context, job *river.Job[*notificat
 		return river.JobCancel(errors.New("notification is too old"))
 	}
 
-	// We do not trigger the projection to reduce load on the database. By the time the notification is processed,
-	// the user should be projected anyway. If not, it will just wait for the next run.
-	// We are aware that the user can change during the time the notification is in the queue.
-	notifyUser, err := w.queries.GetNotifyUserByID(ctx, false, job.Args.UserID)
+	// a code which expired or was replaced while the job waited for a retry must not be sent
+	if job.Args.CodeExpiry > 0 && job.CreatedAt.Add(job.Args.CodeExpiry).Before(w.now()) {
+		return river.JobCancel(errors.New("code is expired"))
+	}
+	superseded, err := w.queries.IsSuperseded(ctx, job.Args.Aggregate, job.Args.EventType, job.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if superseded {
+		return river.JobCancel(errors.New("code is superseded or already sent"))
+	}
+
+	// The projection is triggered, because a lagging one would address the notification
+	// to a previous email address or phone number of the user.
+	notifyUser, err := w.queries.GetNotifyUserByID(ctx, true, job.Args.UserID)
 	if err != nil {
 		return err
 	}
