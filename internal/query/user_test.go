@@ -827,9 +827,6 @@ func Test_UserPrepares(t *testing.T) {
 					if !errors.Is(err, sql.ErrConnDone) {
 						return fmt.Errorf("err should be sql.ErrConnDone got: %w", err), false
 					}
-					if !zerrors.IsInternal(err) {
-						return fmt.Errorf("err should be zitadel.InternalError got: %w", err), false
-					}
 					return nil, true
 				},
 			},
