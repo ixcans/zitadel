@@ -827,6 +827,9 @@ func Test_UserPrepares(t *testing.T) {
 					if !errors.Is(err, sql.ErrConnDone) {
 						return fmt.Errorf("err should be sql.ErrConnDone got: %w", err), false
 					}
+					if !zerrors.IsInternal(err) {
+						return fmt.Errorf("err should be zitadel.InternalError got: %w", err), false
+					}
 					return nil, true
 				},
 			},
@@ -1334,6 +1337,111 @@ func TestQueries_IsUserAdmin(t *testing.T) {
 			err = mock.ExpectationsWereMet()
 			assert.NoError(t, err)
 		})
+	}
+}
+
+func TestQueries_GetUser_errors(t *testing.T) {
+	const (
+		instanceID = "instance-id"
+		userID     = "user-id"
+		loginName  = "login-name"
+	)
+
+	lookups := []struct {
+		name  string
+		query string
+		args  []driver.Value
+		get   func(ctx context.Context, q *Queries) error
+	}{
+		{
+			name:  "user by id",
+			query: userByIDQuery,
+			args:  []driver.Value{userID, "", instanceID},
+			get: func(ctx context.Context, q *Queries) error {
+				_, err := q.GetUserByID(ctx, false, userID)
+				return err
+			},
+		},
+		{
+			name:  "user by login name",
+			query: userByLoginNameQuery,
+			args:  []driver.Value{loginName, "", loginName, instanceID},
+			get: func(ctx context.Context, q *Queries) error {
+				_, err := q.GetUserByLoginName(ctx, false, loginName)
+				return err
+			},
+		},
+		{
+			name:  "notify user by id",
+			query: notifyUserByIDQuery,
+			args:  []driver.Value{userID, instanceID},
+			get: func(ctx context.Context, q *Queries) error {
+				_, err := q.GetNotifyUserByID(ctx, false, userID)
+				return err
+			},
+		},
+		{
+			name:  "notify user by login name",
+			query: notifyUserByLoginNameQuery,
+			args:  []driver.Value{loginName, "", loginName, instanceID},
+			get: func(ctx context.Context, q *Queries) error {
+				_, err := q.GetNotifyUserByLoginName(ctx, false, loginName)
+				return err
+			},
+		},
+	}
+	results := []struct {
+		name    string
+		expect  func(query string, args []driver.Value) sqlExpectation
+		wantErr error
+		isKind  func(error) bool
+	}{
+		{
+			name: "no rows is not found",
+			expect: func(query string, args []driver.Value) sqlExpectation {
+				return mockQuery(query, []string{"id"}, nil, args...)
+			},
+			wantErr: sql.ErrNoRows,
+			isKind:  zerrors.IsNotFound,
+		},
+		{
+			name: "database error is internal",
+			expect: func(query string, args []driver.Value) sqlExpectation {
+				return mockQueryErr(query, sql.ErrConnDone, args...)
+			},
+			wantErr: sql.ErrConnDone,
+			isKind:  zerrors.IsInternal,
+		},
+		{
+			name: "scan error is internal",
+			expect: func(query string, args []driver.Value) sqlExpectation {
+				// one column cannot fill the scan destinations
+				return mockQuery(query, []string{"id"}, []driver.Value{userID}, args...)
+			},
+			isKind: zerrors.IsInternal,
+		},
+	}
+	for _, lookup := range lookups {
+		for _, result := range results {
+			t.Run(lookup.name+": "+result.name, func(t *testing.T) {
+				client, mock, err := sqlmock.New(
+					sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual),
+				)
+				require.NoError(t, err, "mock client setup")
+				defer client.Close()
+				mock = result.expect(lookup.query, lookup.args)(mock)
+
+				q := &Queries{client: &database.DB{DB: client}}
+				err = lookup.get(authz.WithInstanceID(t.Context(), instanceID), q)
+
+				require.Error(t, err)
+				assert.True(t, result.isKind(err), "unexpected error kind: %v", err)
+				if result.wantErr != nil {
+					assert.ErrorIs(t, err, result.wantErr)
+				}
+				assert.NoError(t, mock.ExpectationsWereMet())
+			})
+		}
 	}
 }
 
