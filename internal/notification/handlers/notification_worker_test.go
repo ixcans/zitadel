@@ -17,6 +17,7 @@ import (
 	"github.com/zitadel/zitadel/internal/api/ui/login"
 	"github.com/zitadel/zitadel/internal/domain"
 	"github.com/zitadel/zitadel/internal/eventstore"
+	"github.com/zitadel/zitadel/internal/eventstore/repository"
 	es_repo_mock "github.com/zitadel/zitadel/internal/eventstore/repository/mock"
 	"github.com/zitadel/zitadel/internal/notification/channels"
 	"github.com/zitadel/zitadel/internal/notification/channels/email"
@@ -55,7 +56,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -97,6 +98,72 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 			},
 		},
 		{
+			name: "code expired, cancel",
+			test: func(ctrl *gomock.Controller, queries *mock.MockQueries, commands *mock.MockCommands) (f fieldsWorker, a argsWorker, w wantWorker) {
+				w.err = func(tt assert.TestingT, err error, i ...interface{}) bool {
+					return assert.ErrorIs(tt, err, new(river.JobCancelError))
+				}
+				return fieldsWorker{
+						queries:  queries,
+						commands: commands,
+						es: eventstore.NewEventstore(&eventstore.Config{
+							Querier: laterEventsQuerier(ctrl, 0),
+						}),
+						now: testNow,
+					},
+					argsWorker{
+						job: &river.Job[*notification.Request]{
+							JobRow: &rivertype.JobRow{
+								CreatedAt: time.Now().Add(-3 * time.Minute),
+							},
+							Args: &notification.Request{
+								Aggregate: &eventstore.Aggregate{
+									InstanceID:    instanceID,
+									ID:            userID,
+									ResourceOwner: orgID,
+								},
+								UserID:     userID,
+								EventType:  user.HumanInviteCodeAddedType,
+								CodeExpiry: 2 * time.Minute,
+							},
+						},
+					}, w
+			},
+		},
+		{
+			name: "code superseded, cancel",
+			test: func(ctrl *gomock.Controller, queries *mock.MockQueries, commands *mock.MockCommands) (f fieldsWorker, a argsWorker, w wantWorker) {
+				w.err = func(tt assert.TestingT, err error, i ...interface{}) bool {
+					return assert.ErrorIs(tt, err, new(river.JobCancelError))
+				}
+				return fieldsWorker{
+						queries:  queries,
+						commands: commands,
+						es: eventstore.NewEventstore(&eventstore.Config{
+							Querier: laterEventsQuerier(ctrl, 1),
+						}),
+						now: testNow,
+					},
+					argsWorker{
+						job: &river.Job[*notification.Request]{
+							JobRow: &rivertype.JobRow{
+								CreatedAt: time.Now().Add(-time.Minute),
+							},
+							Args: &notification.Request{
+								Aggregate: &eventstore.Aggregate{
+									InstanceID:    instanceID,
+									ID:            userID,
+									ResourceOwner: orgID,
+								},
+								UserID:     userID,
+								EventType:  user.HumanInviteCodeAddedType,
+								CodeExpiry: 2 * time.Minute,
+							},
+						},
+					}, w
+			},
+		},
+		{
 			name: "send ok (email)",
 			test: func(ctrl *gomock.Controller, queries *mock.MockQueries, commands *mock.MockCommands) (f fieldsWorker, a argsWorker, w wantWorker) {
 				givenTemplate := "{{.LogoURL}}"
@@ -114,7 +181,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -162,7 +229,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -226,7 +293,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -282,7 +349,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: nil,
 						now:            testNow,
@@ -339,7 +406,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -414,7 +481,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -483,7 +550,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -549,7 +616,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -605,6 +672,25 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 			}
 		})
 	}
+}
+
+// laterEventsQuerier answers the superseded check with the given amount of events.
+func laterEventsQuerier(ctrl *gomock.Controller, amount int) *es_repo_mock.MockQuerier {
+	querier := es_repo_mock.NewMockQuerier(ctrl)
+	querier.EXPECT().FilterToReducer(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, _ *eventstore.SearchQueryBuilder, reduce eventstore.Reducer) error {
+			for range amount {
+				if err := reduce(eventstore.BaseEventFromRepo(&repository.Event{
+					InstanceID:  instanceID,
+					AggregateID: userID,
+					Typ:         user.HumanInviteCodeAddedType,
+				})); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	return querier
 }
 
 func newNotificationWorker(t *testing.T, ctrl *gomock.Controller, queries *mock.MockQueries, f fieldsWorker, w wantWorker) *NotificationWorker {
