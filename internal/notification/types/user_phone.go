@@ -35,6 +35,10 @@ func generateSms(
 ) error {
 	smsChannels, config, err := channels.SMS(ctx)
 	logging.OnError(err).Error("could not create sms channel")
+	// Only a missing provider cancels the notification, any other failure is retried.
+	if err != nil && !zerrors.IsNotFound(err) {
+		return err
+	}
 	if smsChannels == nil || smsChannels.Len() == 0 {
 		return zchannels.NewCancelError(
 			zerrors.ThrowPreconditionFailed(nil, "PHONE-w8nfow", "Errors.Notification.Channels.NotPresent"),

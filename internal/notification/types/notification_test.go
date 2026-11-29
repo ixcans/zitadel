@@ -62,7 +62,8 @@ func (c *testChannels) chain() *senders.Chain {
 
 func (c *testChannels) EmailConfig(context.Context) (*email.Config, error) {
 	if c.noChannel {
-		return nil, errors.New("no provider")
+		// only a missing provider cancels the notification, any other failure to read it is retried
+		return nil, zerrors.ThrowNotFound(nil, "QUERY-KPQleOckOV", "Errors.SMTPConfig.NotFound")
 	}
 	return c.emailConfig, nil
 }

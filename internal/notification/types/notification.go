@@ -81,6 +81,10 @@ func SendEmail(
 		config, err := channels.EmailConfig(ctx)
 		if err != nil {
 			logging.OnError(ctx, err).Error("could not get email provider")
+			// Only a missing provider cancels the notification, any other failure is retried.
+			if !zerrors.IsNotFound(err) {
+				return err
+			}
 			return zchannels.NewCancelError(
 				zerrors.ThrowPreconditionFailed(err, "MAIL-w8nfow", "Errors.Notification.Channels.NotPresent"),
 			)
