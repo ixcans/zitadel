@@ -964,11 +964,13 @@ func scanUser(row *sql.Row) (*User, error) {
 		&count,
 	)
 
-	if err != nil || count != 1 {
-		if errors.Is(err, sql.ErrNoRows) || count != 1 {
-			return nil, zerrors.ThrowNotFound(err, "QUERY-Dfbg2", "Errors.User.NotFound")
-		}
+	// count stays 0 when the scan fails, so the error is checked first:
+	// only an empty result may read as a missing user.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, zerrors.ThrowInternal(err, "QUERY-Bgah2", "Errors.Internal")
+	}
+	if err != nil || count != 1 {
+		return nil, zerrors.ThrowNotFound(err, "QUERY-Dfbg2", "Errors.User.NotFound")
 	}
 
 	u.PreferredLoginName = preferredLoginName.String
@@ -1247,11 +1249,13 @@ func scanNotifyUser(row *sql.Row) (*NotifyUser, error) {
 		&count,
 	)
 
-	if err != nil || count != 1 {
-		if errors.Is(err, sql.ErrNoRows) || count != 1 {
-			return nil, zerrors.ThrowNotFound(err, "QUERY-Dgqd2", "Errors.User.NotFound")
-		}
+	// count stays 0 when the scan fails, so the error is checked first:
+	// only an empty result may read as a missing user.
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, zerrors.ThrowInternal(err, "QUERY-Dbwsg", "Errors.Internal")
+	}
+	if err != nil || count != 1 {
+		return nil, zerrors.ThrowNotFound(err, "QUERY-Dgqd2", "Errors.User.NotFound")
 	}
 
 	if !notifyUserID.Valid {
