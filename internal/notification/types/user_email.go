@@ -27,6 +27,10 @@ func generateEmail(
 ) error {
 	emailChannels, config, err := channels.Email(ctx)
 	logging.OnError(err).Error("could not create email channel")
+	// Only a missing provider cancels the notification, any other failure is retried.
+	if err != nil && !zerrors.IsNotFound(err) {
+		return err
+	}
 	if emailChannels == nil || emailChannels.Len() == 0 {
 		return zchannels.NewCancelError(
 			zerrors.ThrowPreconditionFailed(nil, "MAIL-w8nfow", "Errors.Notification.Channels.NotPresent"),
