@@ -25,6 +25,9 @@ import (
 const (
 	Code = "Code"
 	OTP  = "OTP"
+
+	// sentTimeout bounds recording that a notification was sent.
+	sentTimeout = 10 * time.Second
 )
 
 type NotificationWorker struct {
@@ -61,7 +64,7 @@ func (w *NotificationWorker) Work(ctx context.Context, job *river.Job[*notificat
 		return err
 	}
 	if superseded {
-		return river.JobCancel(errors.New("code is superseded or already sent"))
+		return river.JobCancel(errors.New("code is superseded"))
 	}
 
 	// The projection is triggered, because a lagging one would address the notification
@@ -190,7 +193,10 @@ func (w *NotificationWorker) sendNotificationQueue(ctx context.Context, request 
 		return err
 	}
 
-	err = sentHandler(authz.WithInstanceID(ctx, request.Aggregate.InstanceID), w.commands, request.Aggregate.ID, request.Aggregate.ResourceOwner, generatorInfo, args)
+	// The notification is out, so recording it must not fail because sending used up the time of the job.
+	sentCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sentTimeout)
+	defer cancel()
+	err = sentHandler(authz.WithInstanceID(sentCtx, request.Aggregate.InstanceID), w.commands, request.Aggregate.ID, request.Aggregate.ResourceOwner, generatorInfo, args)
 	logging.WithFields("instanceID", request.Aggregate.InstanceID, "notification", request.Aggregate.ID).
 		OnError(err).Error("could not set notification event on aggregate")
 	return nil
