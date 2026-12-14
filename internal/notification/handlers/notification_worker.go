@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/riverqueue/river"
@@ -16,6 +15,7 @@ import (
 	"github.com/zitadel/zitadel/internal/domain"
 	"github.com/zitadel/zitadel/internal/eventstore"
 	"github.com/zitadel/zitadel/internal/notification/channels"
+	"github.com/zitadel/zitadel/internal/notification/channels/smtp"
 	"github.com/zitadel/zitadel/internal/notification/senders"
 	"github.com/zitadel/zitadel/internal/notification/types"
 	"github.com/zitadel/zitadel/internal/query"
@@ -77,8 +77,7 @@ func (w *NotificationWorker) Work(ctx context.Context, job *river.Job[*notificat
 	// The domain claimed event requires the domain as argument, but lacks the user when creating the request event.
 	// Since we set it into the request arguments, it will be passed into a potential retry event.
 	if job.Args.RequiresPreviousDomain && job.Args.Args != nil && job.Args.Args.Domain == "" {
-		index := strings.LastIndex(notifyUser.LastEmail, "@")
-		job.Args.Args.Domain = notifyUser.LastEmail[index+1:]
+		job.Args.Args.Domain = domain.EmailAddress(notifyUser.LastEmail).Domain()
 	}
 
 	err = w.sendNotificationQueue(ctx, job.Args, strconv.Itoa(int(job.ID)), notifyUser)
@@ -98,12 +97,18 @@ type WorkerConfig struct {
 	TransactionDuration time.Duration
 	MaxTtl              time.Duration
 	MaxAttempts         uint8
+	// SMTPRules are applied to the emails sent through a matching SMTP provider.
+	// The first matching rule is applied.
+	SMTPRules []smtp.RuleConfig
 }
 
 // nowFunc makes [time.Now] mockable
 type nowFunc func() time.Time
 
-type Sent func(ctx context.Context, commands Commands, id, orgID string, generatorInfo *senders.CodeGeneratorInfo, args map[string]any) error
+// Sent is called after a notification was sent to set the corresponding event on the aggregate.
+// deliveryInfo states the provider an email was sent through,
+// or that it was accepted, but intentionally not sent to the provider.
+type Sent func(ctx context.Context, commands Commands, id, orgID string, generatorInfo *senders.CodeGeneratorInfo, deliveryInfo senders.DeliveryInfo, args map[string]any) error
 
 var sentHandlers map[eventstore.EventType]Sent
 
@@ -170,6 +175,7 @@ func (w *NotificationWorker) sendNotificationQueue(ctx context.Context, request 
 	}
 
 	generatorInfo := new(senders.CodeGeneratorInfo)
+	deliveryInfo := new(senders.DeliveryInfo)
 	var notify types.Notify
 	switch request.NotificationType {
 	case domain.NotificationTypeEmail:
@@ -177,7 +183,7 @@ func (w *NotificationWorker) sendNotificationQueue(ctx context.Context, request 
 		if err != nil {
 			return err
 		}
-		notify = types.SendEmail(ctx, w.channels, string(template.Template), translator, notifyUser, colors, request.EventType)
+		notify = types.SendEmail(ctx, w.channels, string(template.Template), translator, notifyUser, colors, request.EventType, deliveryInfo)
 	case domain.NotificationTypeSms:
 		notify = types.SendSMS(ctx, w.channels, translator, notifyUser, colors, request.EventType, request.Aggregate.InstanceID, jobID, generatorInfo)
 	}
@@ -190,13 +196,14 @@ func (w *NotificationWorker) sendNotificationQueue(ctx context.Context, request 
 	}
 
 	if err = notify(request.URLTemplate, args, request.MessageType, request.UnverifiedNotificationChannel); err != nil {
-		return err
+		// a rejected notification is stated on the aggregate and canceled
+		return stateRejection(authz.WithInstanceID(ctx, request.Aggregate.InstanceID), w.commands, request.Aggregate, request.EventType, err)
 	}
 
 	// The notification is out, so recording it must not fail because sending used up the time of the job.
 	sentCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sentTimeout)
 	defer cancel()
-	err = sentHandler(authz.WithInstanceID(sentCtx, request.Aggregate.InstanceID), w.commands, request.Aggregate.ID, request.Aggregate.ResourceOwner, generatorInfo, args)
+	err = sentHandler(authz.WithInstanceID(sentCtx, request.Aggregate.InstanceID), w.commands, request.Aggregate.ID, request.Aggregate.ResourceOwner, generatorInfo, *deliveryInfo, args)
 	logging.WithFields("instanceID", request.Aggregate.InstanceID, "notification", request.Aggregate.ID).
 		OnError(err).Error("could not set notification event on aggregate")
 	return nil
