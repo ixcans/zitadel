@@ -157,9 +157,12 @@ func (c *Commands) addHumanWebAuthN(ctx context.Context, userID, resourceowner, 
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	accountName := domain.GenerateLoginName(user.GetUsername(), org.PrimaryDomain, orgPolicy.UserLoginMustBeDomain)
+	// The account name is what a password manager shows as the passkey's username, so it is the
+	// address the person knows, not the computed login name (username@org-domain). Sign-in matches
+	// the credential by its user handle, never by this name.
+	accountName := string(user.EmailAddress)
 	if accountName == "" {
-		accountName = string(user.EmailAddress)
+		accountName = domain.GenerateLoginName(user.GetUsername(), org.PrimaryDomain, orgPolicy.UserLoginMustBeDomain)
 	}
 	webAuthN, err := c.webauthnConfig.BeginRegistration(ctx, user, accountName, authenticatorPlatform, userVerification, rpID, tokens...)
 	if err != nil {
