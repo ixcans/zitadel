@@ -229,7 +229,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -481,7 +481,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
@@ -550,7 +550,7 @@ func Test_userNotifier_reduceNotificationRequested(t *testing.T) {
 						queries:  queries,
 						commands: commands,
 						es: eventstore.NewEventstore(&eventstore.Config{
-							Querier: es_repo_mock.NewRepo(t).MockQuerier,
+							Querier: laterEventsQuerier(ctrl, 0),
 						}),
 						userDataCrypto: codeAlg,
 						now:            testNow,
