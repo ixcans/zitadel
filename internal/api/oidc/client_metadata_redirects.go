@@ -120,7 +120,9 @@ func verifyClientIDMetadataRedirectURI(client op.Client, redirectURI string) err
 	if err != nil || uri == "" {
 		return oidc.ErrInvalidRequestRedirectURI().WithDescription("The redirect_uri is missing or malformed.")
 	}
-	if !cimdRedirectURIAllowed(client.RedirectURIs(), uri) {
+	// The request is stored, and the result sent, with the redirect URI as it was given, so that form
+	// must be listed as well: unescaping can turn an unlisted address into a listed one.
+	if !cimdRedirectURIAllowed(client.RedirectURIs(), uri) || !cimdRedirectURIAllowed(client.RedirectURIs(), redirectURI) {
 		return oidc.ErrInvalidRequestRedirectURI().WithDescription("The requested redirect_uri is not listed in the client id metadata document.")
 	}
 	return nil

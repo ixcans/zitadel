@@ -172,7 +172,6 @@ func TestClientIDMetadataResolver_LoopbackRedirects(t *testing.T) {
 		"http://[::1]:49152/callback",
 		"http://localhost:8080/cb",
 		"http://localhost:49152/cb",
-		url.QueryEscape("http://127.0.0.1:49152/callback"),
 	} {
 		t.Run("accepted "+uri, func(t *testing.T) {
 			assert.NoError(t, authorize(uri))
@@ -189,6 +188,8 @@ func TestClientIDMetadataResolver_LoopbackRedirects(t *testing.T) {
 		"http://evil.example.com/callback",
 		"https://evil.example.com/callback",
 		server.URL + "/other",
+		// The result would be sent to the address as given, which is not one.
+		url.QueryEscape("http://127.0.0.1:49152/callback"),
 	} {
 		t.Run("refused "+uri, func(t *testing.T) {
 			assert.Error(t, authorize(uri))

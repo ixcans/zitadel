@@ -47,6 +47,7 @@ type Config struct {
 	DefaultBackChannelLogoutLifetime  time.Duration
 	BackChannelLogout                 handlers.BackChannelLogoutWorkerConfig
 	ClientIDMetadataDocument          ClientIDMetadataDocumentConfig
+	OpenClientRegistration            OpenClientRegistrationConfig
 }
 
 // BackChannelLogoutConfig returns the BackChannelLogoutWorkerConfig and takes the deprecated TokenLifetime into account.
@@ -146,6 +147,7 @@ func NewServer(
 	// The document fetch has its own public-only client, not the shared httpClient: see
 	// internal/publicfetch.
 	clientIDMetadataResolver := newClientIDMetadataResolver(publicfetch.NewClient(), clientIDMetadataAllowlist, clientIDMetadataDocumentCache, config.DefaultAccessTokenLifetime, config.DefaultIdTokenLifetime, fallbackLogger)
+	clientIDMetadataResolver.deniedRedirectHosts = openRegistrationDeniedHosts(config.OpenClientRegistration)
 	storage := newStorage(config, command, query, repo, authAlg, es, ContextToIssuer, federatedLogoutCache, clientIDMetadataResolver)
 	keyCache := newPublicKeyCache(ctx, config.PublicKeyCacheMaxAge, queryKeyFunc(query))
 	accessTokenKeySet := newOidcKeySet(keyCache, withKeyExpiryCheck(true))

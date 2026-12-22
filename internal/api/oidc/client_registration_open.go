@@ -36,8 +36,22 @@ import (
 // accepted, next to loopback ones. A login UI must therefore show where the result goes, and must not
 // show the issuer's host as the client's own.
 //
+// A person's answer on the consent page is the only thing between such a client and a code, and all it
+// can go by is where the result goes. So the address shown must be the address reached, and nothing may
+// happen before the answer:
+//
+//   - the result is only ever returned in the query (client_metadata_response.go): a fragment survives
+//     further redirects, so a registered address that redirects would hand it to another site;
+//   - a redirect URI on the issuer's own host, which redirects to other clients, or on a host the system
+//     configuration denies is refused;
+//   - an https redirect URI names a public host by its ASCII name, never an IP address or localhost;
+//   - an authorization request that fails, or asks for no interaction, is answered here and not
+//     redirected (RFC 9700 section 4.11.2).
+//
 // It works only while the instance enables dynamic client registration and allows it without
-// authentication. Turning either off stops every such client at once.
+// authentication. Turning either off, or denying a host, stops new sign-ins and refreshes of the clients
+// concerned. An access token issued before stays valid until it expires, at most
+// clientIDMetadataMaxAccessTokenLifetime.
 
 const (
 	// openRegistrationPath is the path below the issuer all these client_ids share. A login UI
@@ -48,6 +62,50 @@ const (
 	openRegistrationMaxNameLength     = 80
 	openRegistrationMaxRedirectURIs   = 5
 )
+
+// OpenClientRegistrationConfig is the system configuration of clients that register without a token.
+type OpenClientRegistrationConfig struct {
+	// DeniedRedirectHosts lists hosts no such client may send a result to. An entry covers the host and
+	// every host below it.
+	DeniedRedirectHosts []string
+}
+
+// openRegistrationDeniedHosts returns the configured hosts as they are compared.
+func openRegistrationDeniedHosts(config OpenClientRegistrationConfig) []string {
+	hosts := make([]string, 0, len(config.DeniedRedirectHosts))
+	for _, host := range config.DeniedRedirectHosts {
+		if host = comparableHost(host); host != "" {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+func comparableHost(host string) string {
+	return strings.ToLower(strings.Trim(strings.TrimSpace(host), "."))
+}
+
+// openRegistrationDenied reports whether a redirect URI of registration is on the issuer's host or on a
+// denied one.
+func (r *clientIDMetadataResolver) openRegistrationDenied(ctx context.Context, registration *openRegistration) bool {
+	denied := []string{}
+	if issuer, err := url.Parse(op.IssuerFromContext(ctx)); err == nil {
+		denied = append(denied, comparableHost(issuer.Hostname()))
+	}
+	if r != nil {
+		denied = append(denied, r.deniedRedirectHosts...)
+	}
+	return slices.ContainsFunc(registration.RedirectURIs, func(uri string) bool {
+		u, err := url.Parse(uri)
+		if err != nil {
+			return true
+		}
+		host := comparableHost(u.Hostname())
+		return slices.ContainsFunc(denied, func(entry string) bool {
+			return entry != "" && (host == entry || strings.HasSuffix(host, "."+entry))
+		})
+	})
+}
 
 // openRegistration is the metadata a client_id carries.
 type openRegistration struct {
@@ -152,11 +210,28 @@ func openRegistrationRedirectURISupported(raw string) bool {
 	if _, ok := parseLoopbackRedirectURI(raw); ok {
 		return true
 	}
-	if strings.ContainsAny(raw, "#\\") {
+	// Only what every browser reads the same way: printable ASCII without a backslash or a fragment.
+	if strings.ContainsAny(raw, "#\\") || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return false
 	}
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Opaque == "" && u.Hostname() != "" && u.User == nil
+	return err == nil && u.Scheme == "https" && u.Opaque == "" && u.User == nil && isPublicHostName(u.Hostname())
+}
+
+// isPublicHostName reports whether host is a name of more than one label whose last label starts with a
+// letter. That leaves out localhost, IPv6 addresses and every spelling of an IPv4 address a browser
+// accepts, such as 2130706433 or 0x7f.1.
+func isPublicHostName(host string) bool {
+	labels := strings.Split(strings.ToLower(host), ".")
+	last := labels[len(labels)-1]
+	if len(labels) < 2 || last == "" || last == localhost || last[0] < 'a' || last[0] > 'z' {
+		return false
+	}
+	return !slices.ContainsFunc(labels, func(label string) bool {
+		return label == "" || strings.ContainsFunc(label, func(r rune) bool {
+			return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_'
+		})
+	})
 }
 
 func (r *openRegistration) grantTypes() []domain.OIDCGrantType {
@@ -230,6 +305,10 @@ func (s *Server) openClientRegistration(ctx context.Context, w http.ResponseWrit
 	registration, regErr := newOpenRegistration(req)
 	if regErr != nil {
 		s.writeRegistrationError(ctx, w, regErr)
+		return
+	}
+	if s.clientIDMetadataResolver.openRegistrationDenied(ctx, registration) {
+		s.writeRegistrationError(ctx, w, newRegistrationError(registrationErrorInvalidRedirectURI, "a redirect_uri is on a host that is not allowed"))
 		return
 	}
 	clientID := registration.clientID(ctx)

@@ -92,6 +92,8 @@ func TestOpenClientRegistration_Refused(t *testing.T) {
 	for name, tt := range map[string]struct{ body, want string }{
 		"no redirect uri":                {`{}`, registrationErrorInvalidRedirectURI},
 		"only unsupported redirect uris": {`{"redirect_uris":["javascript:alert(1)","data:text/html,x","http://evil.example.com/cb","myapp://cb","https://user@evil.example.com/cb","https://evil.example.com/cb#x","https:evil"]}`, registrationErrorInvalidRedirectURI},
+		"no public host name":            {`{"redirect_uris":["https://localhost/cb","https://a.localhost/cb","https://127.0.0.1/cb","https://2130706433/cb","https://0x7f.1/cb","https://[::1]/cb","https://intranet/cb","https://a.example./cb","https://b\u00fccher.example/cb"]}`, registrationErrorInvalidRedirectURI},
+		"the issuer's own host":          {`{"redirect_uris":["https://a.example/cb","https://AUTH.example.com/oauth/v2/authorize?client_id=x"]}`, registrationErrorInvalidRedirectURI},
 		"too many redirect uris":         {`{"redirect_uris":["https://a.example/1","https://a.example/2","https://a.example/3","https://a.example/4","https://a.example/5","https://a.example/6"]}`, registrationErrorInvalidRedirectURI},
 		"too long":                       {`{"redirect_uris":["https://a.example/` + strings.Repeat("a", 1000) + `"]}`, registrationErrorInvalidClientMetadata},
 		"no authorization code grant":    {`{"redirect_uris":["https://a.example/"],"grant_types":["client_credentials"]}`, registrationErrorInvalidClientMetadata},
@@ -129,6 +131,65 @@ func TestOpenClientRegistration_Disabled(t *testing.T) {
 			require.ErrorIs(t, err, oidc.ErrInvalidClient())
 		})
 	}
+}
+
+// Denying a host stops new clients that use it and the ones that exist.
+func TestOpenClientRegistration_DeniedHosts(t *testing.T) {
+	ctx := openRegistrationTestContext(true, true)
+	_, resp, _ := registerOpen(t, ctx, `{"redirect_uris":["https://login.bad.example/cb"]}`)
+	resolver := openRegistrationTestResolver()
+	_, err := resolver.ResolveClient(ctx, resp.ClientID)
+	require.NoError(t, err)
+
+	resolver.deniedRedirectHosts = openRegistrationDeniedHosts(OpenClientRegistrationConfig{DeniedRedirectHosts: []string{" Bad.Example. ", ""}})
+	assert.Equal(t, []string{"bad.example"}, resolver.deniedRedirectHosts)
+	_, err = resolver.ResolveClient(ctx, resp.ClientID)
+	require.ErrorIs(t, err, oidc.ErrInvalidClient())
+	for uri, denied := range map[string]bool{
+		"https://bad.example/cb":    true,
+		"https://notbad.example/cb": false,
+		"http://127.0.0.1/cb":       false,
+	} {
+		assert.Equal(t, denied, resolver.openRegistrationDenied(ctx, &openRegistration{RedirectURIs: []string{uri}}), uri)
+	}
+}
+
+// Nothing is sent to the address such a client registered before the person answered.
+func TestOpenRegistrationClient_NoRedirectBeforeConsent(t *testing.T) {
+	ctx := openRegistrationTestContext(true, true)
+	_, resp, _ := registerOpen(t, ctx, `{"redirect_uris":["https://a.example/cb"]}`)
+	resolved, err := openRegistrationTestResolver().ResolveClient(ctx, resp.ClientID)
+	require.NoError(t, err)
+	client := ClientFromBusiness(resolved, "", "")
+	for name, change := range map[string]func(*oidc.AuthRequest){
+		"no PKCE":     func(r *oidc.AuthRequest) { r.CodeChallenge = "" },
+		"prompt none": func(r *oidc.AuthRequest) { r.Prompt = oidc.SpaceDelimitedArray{oidc.PromptNone} },
+		"fragment":    func(r *oidc.AuthRequest) { r.ResponseMode = oidc.ResponseModeFragment },
+		"form post":   func(r *oidc.AuthRequest) { r.ResponseMode = oidc.ResponseModeFormPost },
+	} {
+		t.Run(name, func(t *testing.T) {
+			request := &oidc.AuthRequest{
+				ClientID: resp.ClientID, RedirectURI: "https://a.example/cb", ResponseType: oidc.ResponseTypeCode, Scopes: oidc.SpaceDelimitedArray{"openid"},
+				CodeChallenge: "challenge", CodeChallengeMethod: oidc.CodeChallengeMethodS256,
+			}
+			change(request)
+			redirect, err := new(Server).Authorize(ctx, &op.ClientRequest[oidc.AuthRequest]{
+				Request: &op.Request[oidc.AuthRequest]{Data: request},
+				Client:  client,
+			})
+			assert.Nil(t, redirect)
+			require.ErrorIs(t, err, oidc.ErrInvalidRequest())
+		})
+	}
+}
+
+func TestClientIDMetadataDocumentResponseMode(t *testing.T) {
+	const document = "https://app.example.com/client"
+	assert.NoError(t, checkClientIDMetadataDocumentResponseMode(document, ""))
+	assert.NoError(t, checkClientIDMetadataDocumentResponseMode(document, oidc.ResponseModeQuery))
+	assert.Error(t, checkClientIDMetadataDocumentResponseMode(document, oidc.ResponseModeFragment))
+	assert.Error(t, checkClientIDMetadataDocumentResponseMode(document, oidc.ResponseModeFormPost))
+	assert.NoError(t, checkClientIDMetadataDocumentResponseMode("123456", oidc.ResponseModeFragment), "a registered application")
 }
 
 func TestParseOpenRegistration(t *testing.T) {
@@ -187,13 +248,14 @@ func TestOpenRegistrationClient_Bounds(t *testing.T) {
 		require.NoError(t, err)
 		client := ClientFromBusiness(resolved, "", "")
 		for uri, allowed := range map[string]bool{
-			"https://a.example/cb":        true,
-			"http://localhost:5555/cb":    true,
-			"https://a.example/cb2":       false,
-			"https://a.example.evil/cb":   false,
-			"https://a.example:444/cb":    false,
-			"http://127.0.0.1/cb":         false,
-			"https://evil.example.com/cb": false,
+			"https://a.example/cb":         true,
+			"http://localhost:5555/cb":     true,
+			"https://a.example/cb2":        false,
+			"https://a.example.evil/cb":    false,
+			"https://a.example:444/cb":     false,
+			"http://127.0.0.1/cb":          false,
+			"https://evil.example.com/cb":  false,
+			"https%3A%2F%2Fa.example%2Fcb": false,
 		} {
 			assert.Equal(t, allowed, verifyClientIDMetadataRedirectURI(client, uri) == nil, uri)
 		}

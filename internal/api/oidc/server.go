@@ -150,8 +150,14 @@ func (s *Server) Authorize(ctx context.Context, r *op.ClientRequest[oidc.AuthReq
 	ctx, span := tracing.NewSpan(ctx)
 	defer span.End()
 
+	if err = checkClientIDMetadataDocumentResponseMode(r.Client.GetID(), r.Data.ResponseMode); err != nil {
+		return nil, err
+	}
+	if err = checkOpenRegistrationPrompt(ctx, r.Client.GetID(), r.Data.Prompt); err != nil {
+		return s.authorizeError(ctx, r, err)
+	}
 	if err = checkClientIDMetadataDocumentAuthRequestPKCE(r.Client.GetID(), r.Data); err != nil {
-		return op.TryErrorRedirect(ctx, r.Data, err, s.Provider().Encoder(), s.Provider().Logger())
+		return s.authorizeError(ctx, r, err)
 	}
 
 	// Use an own method to validate the id_token_hint, because in case of an error, we don't want to fail the request.
@@ -162,7 +168,7 @@ func (s *Server) Authorize(ctx context.Context, r *op.ClientRequest[oidc.AuthReq
 
 	req, err := s.Provider().Storage().CreateAuthRequest(ctx, r.Data, userID)
 	if err != nil {
-		return op.TryErrorRedirect(ctx, r.Data, oidc.DefaultToServerError(err, "unable to save auth request"), s.Provider().Encoder(), s.Provider().Logger())
+		return s.authorizeError(ctx, r, oidc.DefaultToServerError(err, "unable to save auth request"))
 	}
 	return op.NewRedirect(r.Client.LoginURL(req.GetID())), nil
 }

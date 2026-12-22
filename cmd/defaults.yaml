@@ -801,6 +801,12 @@ OIDC:
     # with invalid_client and is not cached, so it resolves normally once fetches are available.
     FetchesPerSecond: 5 # ZITADEL_OIDC_CLIENTIDMETADATADOCUMENT_FETCHESPERSECOND
     FetchBurst: 20 # ZITADEL_OIDC_CLIENTIDMETADATADOCUMENT_FETCHBURST
+  # Clients that register themselves without a token (RFC 7591), where the security settings of an
+  # instance allow it. They are not stored and need the person's consent at every sign-in.
+  OpenClientRegistration:
+    # Hosts such a client may not send the result of a sign-in to, each with every host below it. The
+    # issuer's own host is always denied. Adding a host stops the clients that use it.
+    DeniedRedirectHosts: # ZITADEL_OIDC_OPENCLIENTREGISTRATION_DENIEDREDIRECTHOSTS (comma separated list)
 
 SAML:
   DefaultLoginURLV2: "/ui/v2/login/login?samlRequest=" # ZITADEL_SAML_DEFAULTLOGINURLV2

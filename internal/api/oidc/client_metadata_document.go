@@ -220,6 +220,7 @@ type clientIDMetadataResolver struct {
 	fetchesPerSecond    rate.Limit
 	fetchBurst          int
 	fetchLimiters       sync.Map // instance ID -> *rate.Limiter
+	deniedRedirectHosts []string // of clients that registered themselves
 	logger              *slog.Logger
 }
 
@@ -335,7 +336,7 @@ func (r *clientIDMetadataResolver) allowed(ctx context.Context, clientID string)
 func (r *clientIDMetadataResolver) ResolveClient(ctx context.Context, clientID string) (*query.OIDCClient, error) {
 	if isOpenRegistrationClientID(ctx, clientID) {
 		registration, ok := parseOpenRegistration(ctx, clientID)
-		if !ok || !openRegistrationEnabled(ctx) {
+		if !ok || !openRegistrationEnabled(ctx) || r.openRegistrationDenied(ctx, registration) {
 			return nil, r.invalidClient(ctx, nil, "client_id is not a valid registration")
 		}
 		return forRequest(ctx, registration.client(ctx, clientID, r.accessTokenLifetime, r.idTokenLifetime)), nil
