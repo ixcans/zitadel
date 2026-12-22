@@ -1886,6 +1886,68 @@ service UserService {
     };
   }
 
+  // List connected apps
+  //
+  // List the applications identified by an https client_id (a client ID metadata document,
+  // or registered without an initial access token) which hold a live refresh token of the user.
+  // There is one entry per client_id, last used first.
+  //
+  // Required permission:
+  //   - user.read
+  //   - no permission is required to list the own connected apps
+  rpc ListConnectedApps(ListConnectedAppsRequest) returns (ListConnectedAppsResponse) {
+    option (google.api.http) = {
+      get: "/v2/users/{user_id}/connected_apps"
+    };
+
+    option (zitadel.protoc_gen_zitadel.v2.options) = {
+      auth_option: {
+        permission: "authenticated"
+      }
+    };
+
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200";
+        value: {
+          description: "The connected apps of the user";
+        };
+      };
+    };
+  }
+
+  // Disconnect an app
+  //
+  // Revoke every live refresh token and access token the user's sign-ins hold for the client_id.
+  // The request succeeds if there is none. A revoked token cannot be brought back; the app has to
+  // ask the user to sign in again. A self-contained (JWT) access token which a resource server only
+  // verifies offline remains accepted by it until the token expires.
+  //
+  // Required permission:
+  //   - user.write
+  //   - no permission is required to disconnect the own apps
+  rpc DisconnectApp(DisconnectAppRequest) returns (DisconnectAppResponse) {
+    option (google.api.http) = {
+      post: "/v2/users/{user_id}/connected_apps/disconnect"
+      body: "*"
+    };
+
+    option (zitadel.protoc_gen_zitadel.v2.options) = {
+      auth_option: {
+        permission: "authenticated"
+      }
+    };
+
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      responses: {
+        key: "200";
+        value: {
+          description: "The app holds no token of the user anymore";
+        };
+      };
+    };
+  }
+
   // List all possible authentication methods of a user
   //
   // List all possible authentication methods of a user like password, passkey, (T)OTP and more..
@@ -3990,6 +4052,92 @@ message DeleteUserMetadataRequest {
 message DeleteUserMetadataResponse{
   // The timestamp of the deletion of the user metadata.
   google.protobuf.Timestamp deletion_date = 1 [
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      example: "\"2025-01-23T10:34:18.051Z\"";
+    }
+  ];
+}
+
+message ListConnectedAppsRequest {
+  // ID of the user whose connected apps are listed.
+  string user_id = 1 [
+    (validate.rules).string = {min_len: 1, max_len: 200},
+    (google.api.field_behavior) = REQUIRED,
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      min_length: 1;
+      max_length: 200;
+      example: "\"69629012906488334\"";
+    }
+  ];
+}
+
+message ListConnectedAppsResponse {
+  // The connected apps of the user, last used first.
+  repeated ConnectedApp apps = 1;
+}
+
+message ConnectedApp {
+  // The client_id of the app, an https URL.
+  string client_id = 1 [
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      example: "\"https://app.example.com/oauth/client.json\"";
+    }
+  ];
+  // The name the app gives itself. Empty if unknown.
+  string client_name = 2 [
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      example: "\"Example App\"";
+    }
+  ];
+  // The app registered itself, so nobody but the app itself vouches for its name.
+  bool self_registered = 3;
+  // For an app identified by a client ID metadata document the host of the client_id,
+  // for a self-registered app the hosts of its redirect URIs.
+  repeated string hosts = 4 [
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      example: "[\"app.example.com\"]";
+    }
+  ];
+  // The time of the oldest live sign-in.
+  google.protobuf.Timestamp connected_at = 5 [
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      example: "\"2025-01-23T10:34:18.051Z\"";
+    }
+  ];
+  // The time a token was last issued or renewed.
+  google.protobuf.Timestamp last_used_at = 6 [
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      example: "\"2025-01-23T10:34:18.051Z\"";
+    }
+  ];
+}
+
+message DisconnectAppRequest {
+  // ID of the user who disconnects the app.
+  string user_id = 1 [
+    (validate.rules).string = {min_len: 1, max_len: 200},
+    (google.api.field_behavior) = REQUIRED,
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      min_length: 1;
+      max_length: 200;
+      example: "\"69629012906488334\"";
+    }
+  ];
+  // The client_id of the app, exactly as listed.
+  string client_id = 2 [
+    (validate.rules).string = {min_len: 1, max_len: 2048},
+    (google.api.field_behavior) = REQUIRED,
+    (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
+      min_length: 1;
+      max_length: 2048;
+      example: "\"https://app.example.com/oauth/client.json\"";
+    }
+  ];
+}
+
+message DisconnectAppResponse {
+  // The time the app was disconnected.
+  google.protobuf.Timestamp disconnected_at = 1 [
     (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_field) = {
       example: "\"2025-01-23T10:34:18.051Z\"";
     }
