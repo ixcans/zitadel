@@ -133,6 +133,19 @@ func TestCIMDScopeAndAudience(t *testing.T) {
 			wantAudience:    []string{cimdTestListedProject},
 		},
 		{
+			name:            "resource owner without an audience is dropped",
+			reqScope:        []string{oidc.ScopeOpenID, ScopeResourceOwner},
+			audienceAllowed: cimdTestListed,
+			wantScope:       []string{oidc.ScopeOpenID},
+		},
+		{
+			name:            "resource owner with a granted audience is kept, whatever its position",
+			reqScope:        []string{ScopeResourceOwner, oidc.ScopeOpenID, cimdTestAudienceScope(cimdTestListedProject), ScopeProjectsRoles},
+			audienceAllowed: cimdTestListed,
+			wantScope:       []string{oidc.ScopeOpenID, cimdTestAudienceScope(cimdTestListedProject), ScopeResourceOwner},
+			wantAudience:    []string{cimdTestListedProject},
+		},
+		{
 			name:            "repeated scopes are kept once",
 			reqScope:        []string{oidc.ScopeOpenID, oidc.ScopeOpenID, cimdTestAudienceScope(cimdTestListedProject), cimdTestAudienceScope(cimdTestListedProject)},
 			audienceAllowed: cimdTestListed,
@@ -263,6 +276,15 @@ func TestUserinfo_clientIDMetadataDocumentRoles(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, audience)
 		assertNoRoleOrOrganizationClaims(t, userinfoClaims(t, scope))
+	})
+	t.Run("listed audience with the resource owner, organization claims and no roles", func(t *testing.T) {
+		scope, _, err := cimdScopeAndAudience([]string{oidc.ScopeOpenID, ScopeProjectsRoles, ScopeResourceOwner, cimdTestAudienceScope(cimdTestListedProject)}, cimdTestInstanceProject, cimdTestListed)
+		require.NoError(t, err)
+		claims := userinfoClaims(t, scope)
+		assert.Contains(t, claims, ClaimResourceOwnerID)
+		for claim := range claims {
+			assert.NotContains(t, claim, ":roles")
+		}
 	})
 	t.Run("listed audience, still no roles", func(t *testing.T) {
 		scope, audience, err := cimdScopeAndAudience([]string{oidc.ScopeOpenID, ScopeProjectsRoles, ScopeProjectRolePrefix + "admin", cimdTestAudienceScope(cimdTestListedProject)}, cimdTestInstanceProject, cimdTestListed)

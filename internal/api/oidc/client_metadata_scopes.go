@@ -40,11 +40,14 @@ func clientIDMetadataDocumentScopeAndAudience(ctx context.Context, reqScope []st
 //     a client never believes it holds an audience it does not.
 //   - offline_access is kept only when an audience is granted, so a client that only signs a user
 //     in gets no refresh token.
+//   - urn:zitadel:iam:user:resourceowner is kept only when an audience is granted: the resource
+//     server needs the user's organization to scope the request, while a client that only signs a
+//     user in learns nothing about it.
 //   - Every other scope is dropped without an error: role scopes (project roles and
-//     urn:zitadel:iam:org:projects:roles), user metadata, resource owner, identity provider and
-//     organization roles scopes, phone, address and any custom scope.
+//     urn:zitadel:iam:org:projects:roles), user metadata, identity provider and organization roles
+//     scopes, phone, address and any custom scope.
 func cimdScopeAndAudience(reqScope []string, instanceProjectID string, audienceAllowed func(projectID string) bool) (scope, audience []string, err error) {
-	offlineAccess := false
+	offlineAccess, resourceOwner := false, false
 	for _, s := range reqScope {
 		switch {
 		case s == oidc.ScopeOpenID, s == oidc.ScopeProfile, s == oidc.ScopeEmail:
@@ -53,6 +56,8 @@ func cimdScopeAndAudience(reqScope []string, instanceProjectID string, audienceA
 			scope = appendOnce(scope, s)
 		case s == oidc.ScopeOfflineAccess:
 			offlineAccess = true
+		case s == ScopeResourceOwner:
+			resourceOwner = true
 		default:
 			projectID, ok := audienceScopeProjectID(s)
 			if !ok {
@@ -69,6 +74,9 @@ func cimdScopeAndAudience(reqScope []string, instanceProjectID string, audienceA
 			scope = appendOnce(scope, s)
 			audience = appendOnce(audience, projectID)
 		}
+	}
+	if resourceOwner && len(audience) > 0 {
+		scope = appendOnce(scope, ScopeResourceOwner)
 	}
 	if offlineAccess && len(audience) > 0 {
 		scope = appendOnce(scope, oidc.ScopeOfflineAccess)
