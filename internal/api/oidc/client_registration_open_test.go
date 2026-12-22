@@ -203,6 +203,7 @@ func TestIsPublicHostName(t *testing.T) {
 		"xn--bcher-kva.example": true,
 		"XN--BCHER-KVA.example": true,
 		"xn--example-.com":      false,
+		"Xn--example-.com":      false,
 		"a.example.":            false,
 		"example":               false,
 		"127.0.0.1":             false,

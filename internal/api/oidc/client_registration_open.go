@@ -233,17 +233,18 @@ func openRegistrationRedirectURISupported(raw string) bool {
 // accepts, such as 2130706433 or 0x7f.1. An encoded international name must be the encoding of the name
 // it stands for, so it cannot be read as another host.
 func isPublicHostName(host string) bool {
-	labels := strings.Split(strings.ToLower(host), ".")
+	host = strings.ToLower(host)
+	labels := strings.Split(host, ".")
 	last := labels[len(labels)-1]
 	if len(labels) < 2 || last == "" || last == localhost || last[0] < 'a' || last[0] > 'z' {
 		return false
 	}
-	if strings.Contains(host, "xn--") || strings.Contains(host, "XN--") {
+	if strings.Contains(host, "xn--") {
 		unicodeHost, err := idna.Lookup.ToUnicode(host)
 		if err != nil {
 			return false
 		}
-		if ascii, err := idna.Lookup.ToASCII(unicodeHost); err != nil || ascii != strings.ToLower(host) {
+		if ascii, err := idna.Lookup.ToASCII(unicodeHost); err != nil || ascii != host {
 			return false
 		}
 	}
