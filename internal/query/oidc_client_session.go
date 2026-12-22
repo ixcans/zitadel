@@ -22,6 +22,14 @@ var (
 		name:          projection.OIDCClientSessionTable,
 		instanceIDCol: projection.OIDCClientSessionInstanceIDCol,
 	}
+	OIDCClientSessionColumnID = Column{
+		name:  projection.OIDCClientSessionIDCol,
+		table: oidcClientSessionTable,
+	}
+	OIDCClientSessionColumnAccessTokenExpiration = Column{
+		name:  projection.OIDCClientSessionAccessTokenExpirationCol,
+		table: oidcClientSessionTable,
+	}
 	OIDCClientSessionColumnInstanceID = Column{
 		name:  projection.OIDCClientSessionInstanceIDCol,
 		table: oidcClientSessionTable,
@@ -83,10 +91,8 @@ func (q *Queries) ListConnectedApps(ctx context.Context, userID string, permissi
 	if _, err = q.GetUserByIDWithPermission(ctx, false, userID, permissionCheck); err != nil {
 		return nil, err
 	}
-	// A sign-in made a moment ago must be listed, so a failed trigger fails the request.
-	ctx, err = projection.OIDCClientSessionProjection.Trigger(ctx, handler.WithAwaitRunning())
-	if err != nil {
-		return nil, zerrors.ThrowInternal(err, "QUERY-Oc1trg", "Errors.Internal")
+	if ctx, err = triggerOIDCClientSessions(ctx); err != nil {
+		return nil, err
 	}
 
 	query, scan := prepareConnectedAppSessionsQuery()
@@ -111,6 +117,79 @@ func (q *Queries) ListConnectedApps(ctx context.Context, userID string, permissi
 		return nil, zerrors.ThrowInternal(err, "QUERY-Oc3sql", "Errors.Internal")
 	}
 	return connectedApps(sessions), nil
+}
+
+// LiveOIDCClientSessionIDs returns the IDs of the user's sessions with the client whose access or
+// refresh token is live. It checks no permission: the caller does.
+func (q *Queries) LiveOIDCClientSessionIDs(ctx context.Context, userID, clientID string) (ids []string, err error) {
+	ctx, span := tracing.NewSpan(ctx)
+	defer func() { span.EndWithError(err) }()
+
+	if ctx, err = triggerOIDCClientSessions(ctx); err != nil {
+		return nil, err
+	}
+
+	query, scan := prepareOIDCClientSessionIDsQuery()
+	stmt, args, err := query.
+		Where(sq.Eq{
+			OIDCClientSessionColumnInstanceID.identifier(): authz.GetInstance(ctx).InstanceID(),
+			OIDCClientSessionColumnUserID.identifier():     userID,
+			OIDCClientSessionColumnClientID.identifier():   clientID,
+		}).
+		Where(liveOIDCClientSessionCondition(time.Now())).
+		ToSql()
+	if err != nil {
+		return nil, zerrors.ThrowInvalidArgument(err, "QUERY-Oc5sql", "Errors.Query.InvalidRequest")
+	}
+	err = q.client.QueryContext(ctx, func(rows *sql.Rows) error {
+		ids, err = scan(rows)
+		return err
+	}, stmt, args...)
+	if err != nil {
+		return nil, zerrors.ThrowInternal(err, "QUERY-Oc6sql", "Errors.Internal")
+	}
+	return ids, nil
+}
+
+// triggerOIDCClientSessions brings the projection up to date. A sign-in made a moment ago must
+// neither be missing from the list nor survive a disconnect, so a failed trigger is an error.
+func triggerOIDCClientSessions(ctx context.Context) (context.Context, error) {
+	ctx, err := projection.OIDCClientSessionProjection.Trigger(ctx, handler.WithAwaitRunning())
+	if err != nil {
+		return ctx, zerrors.ThrowInternal(err, "QUERY-Oc1trg", "Errors.Internal")
+	}
+	return ctx, nil
+}
+
+// liveOIDCClientSessionCondition selects the sessions whose access or refresh token is live at now.
+func liveOIDCClientSessionCondition(now time.Time) sq.Sqlizer {
+	return sq.Or{
+		sq.Gt{OIDCClientSessionColumnAccessTokenExpiration.identifier(): now},
+		sq.And{
+			sq.Gt{OIDCClientSessionColumnRefreshTokenExpiration.identifier(): now},
+			sq.Gt{OIDCClientSessionColumnRefreshTokenIdleExpiration.identifier(): now},
+		},
+	}
+}
+
+func prepareOIDCClientSessionIDsQuery() (sq.SelectBuilder, func(*sql.Rows) ([]string, error)) {
+	return sq.Select(OIDCClientSessionColumnID.identifier()).
+			From(oidcClientSessionTable.identifier()).
+			PlaceholderFormat(sq.Dollar),
+		func(rows *sql.Rows) ([]string, error) {
+			ids := make([]string, 0)
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					return nil, err
+				}
+				ids = append(ids, id)
+			}
+			if err := rows.Close(); err != nil {
+				return nil, zerrors.ThrowInternal(err, "QUERY-Oc7cls", "Errors.Query.CloseRows")
+			}
+			return ids, nil
+		}
 }
 
 // connectedApps returns one app per client_id of the sessions, last used first. The name is the one

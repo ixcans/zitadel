@@ -1923,6 +1923,9 @@ service UserService {
   // ask the user to sign in again. A self-contained (JWT) access token which a resource server only
   // verifies offline remains accepted by it until the token expires.
   //
+  // Only an app identified by an https client_id, as listed by ListConnectedApps, can be
+  // disconnected. Any other client_id is an invalid argument.
+  //
   // Required permission:
   //   - user.write
   //   - no permission is required to disconnect the own apps
@@ -4123,7 +4126,8 @@ message DisconnectAppRequest {
       example: "\"69629012906488334\"";
     }
   ];
-  // The client_id of the app, exactly as listed.
+  // The client_id of the app, exactly as listed: the https URL of a client ID metadata document
+  // or of a registration without an initial access token.
   string client_id = 2 [
     (validate.rules).string = {min_len: 1, max_len: 2048},
     (google.api.field_behavior) = REQUIRED,

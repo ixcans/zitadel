@@ -53,12 +53,22 @@ func TestCommands_DisconnectOIDCClient(t *testing.T) {
 		eventstore      func(*testing.T) *eventstore.Eventstore
 		checkPermission domain.PermissionCheck
 		clientID        string
+		sessionIDs      []string
+		lookupErr       error
+		wantLookup      bool
 		wantErr         func(error) bool
 	}{
 		{
 			name:       "no client id",
 			ctx:        ctx,
 			eventstore: expectEventstore(),
+			wantErr:    zerrors.IsErrorInvalidArgument,
+		},
+		{
+			name:       "client id of a registered application",
+			ctx:        ctx,
+			eventstore: expectEventstore(),
+			clientID:   "312909075212468632",
 			wantErr:    zerrors.IsErrorInvalidArgument,
 		},
 		{
@@ -78,38 +88,45 @@ func TestCommands_DisconnectOIDCClient(t *testing.T) {
 			eventstore: expectEventstore(
 				expectFilter(eventFromEventPusher(user.NewMachineAddedEvent(context.Background(),
 					&user.NewAggregate("userID", "org1").Aggregate, "username", "name", "", true, domain.OIDCTokenTypeBearer))),
-				expectFilter(added("V2_1", "userID", clientID)),
 				expectFilter(added("V2_1", "userID", clientID), accessToken("V2_1"), refreshToken("V2_1")),
 				expectPush(oidcsession.NewRefreshTokenRevokedEvent(otherCtx, aggregate("V2_1"))),
 			),
 			checkPermission: newMockPermissionCheckAllowed(),
 			clientID:        clientID,
+			sessionIDs:      []string{"V2_1"},
+			wantLookup:      true,
 		},
 		{
 			name:       "no session is a success",
 			ctx:        ctx,
-			eventstore: expectEventstore(expectFilter()),
+			eventstore: expectEventstore(),
 			clientID:   clientID,
+			wantLookup: true,
+		},
+		{
+			name:       "failed lookup fails the request",
+			ctx:        ctx,
+			eventstore: expectEventstore(),
+			clientID:   clientID,
+			lookupErr:  zerrors.ThrowInternal(nil, "id", "lookup"),
+			wantLookup: true,
+			wantErr:    zerrors.IsInternal,
 		},
 		{
 			name: "session of another user or client is left alone",
 			ctx:  ctx,
 			eventstore: expectEventstore(
-				expectFilter(added("V2_1", "userID", clientID), added("V2_2", "userID", clientID)),
 				expectFilter(added("V2_1", "otherUser", clientID), refreshToken("V2_1")),
 				expectFilter(added("V2_2", "userID", "https://other.example.com/client"), refreshToken("V2_2")),
 			),
-			clientID: clientID,
+			clientID:   clientID,
+			sessionIDs: []string{"V2_1", "V2_2"},
+			wantLookup: true,
 		},
 		{
 			name: "every live session is revoked",
 			ctx:  ctx,
 			eventstore: expectEventstore(
-				expectFilter(
-					added("V2_1", "userID", clientID),
-					added("V2_2", "userID", clientID),
-					added("V2_3", "userID", clientID),
-				),
 				expectFilter(added("V2_1", "userID", clientID), accessToken("V2_1"), refreshToken("V2_1")),
 				// only an access token
 				expectFilter(added("V2_2", "userID", clientID), accessToken("V2_2")),
@@ -121,17 +138,20 @@ func TestCommands_DisconnectOIDCClient(t *testing.T) {
 					oidcsession.NewAccessTokenRevokedEvent(ctx, aggregate("V2_2")),
 				),
 			),
-			clientID: clientID,
+			clientID:   clientID,
+			sessionIDs: []string{"V2_1", "V2_2", "V2_3"},
+			wantLookup: true,
 		},
 		{
 			name: "already revoked, also when a racing refresh was stored afterwards",
 			ctx:  ctx,
 			eventstore: expectEventstore(
-				expectFilter(added("V2_1", "userID", clientID)),
 				expectFilter(added("V2_1", "userID", clientID), accessToken("V2_1"), refreshToken("V2_1"),
 					refreshRevoked("V2_1"), accessToken("V2_1"), renewed("V2_1")),
 			),
-			clientID: clientID,
+			clientID:   clientID,
+			sessionIDs: []string{"V2_1"},
+			wantLookup: true,
 		},
 	}
 	for _, tt := range tests {
@@ -140,7 +160,15 @@ func TestCommands_DisconnectOIDCClient(t *testing.T) {
 				eventstore:      tt.eventstore(t),
 				checkPermission: tt.checkPermission,
 			}
-			got, err := c.DisconnectOIDCClient(tt.ctx, "userID", tt.clientID)
+			looked := false
+			got, err := c.DisconnectOIDCClient(tt.ctx, "userID", tt.clientID, func(_ context.Context, userID, clientID string) ([]string, error) {
+				looked = true
+				assert.Equal(t, "userID", userID)
+				assert.Equal(t, tt.clientID, clientID)
+				return tt.sessionIDs, tt.lookupErr
+			})
+			// nothing is looked up for a request which is refused
+			assert.Equal(t, tt.wantLookup, looked)
 			if tt.wantErr != nil {
 				assert.True(t, tt.wantErr(err), "got %v", err)
 				return

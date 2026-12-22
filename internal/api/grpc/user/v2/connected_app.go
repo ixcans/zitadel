@@ -28,7 +28,7 @@ func (s *Server) ListConnectedApps(ctx context.Context, req *connect.Request[use
 }
 
 func (s *Server) DisconnectApp(ctx context.Context, req *connect.Request[user.DisconnectAppRequest]) (*connect.Response[user.DisconnectAppResponse], error) {
-	details, err := s.command.DisconnectOIDCClient(ctx, req.Msg.GetUserId(), req.Msg.GetClientId())
+	details, err := s.command.DisconnectOIDCClient(ctx, req.Msg.GetUserId(), req.Msg.GetClientId(), s.query.LiveOIDCClientSessionIDs)
 	if err != nil {
 		return nil, err
 	}

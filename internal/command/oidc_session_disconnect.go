@@ -11,32 +11,40 @@ import (
 	"github.com/zitadel/zitadel/internal/zerrors"
 )
 
+// LiveOIDCSessionLookup returns the IDs of the user's OIDC sessions with the client which may hold
+// a live access or refresh token. It must not miss a session stored before the call.
+type LiveOIDCSessionLookup func(ctx context.Context, userID, clientID string) (sessionIDs []string, err error)
+
 // DisconnectOIDCClient revokes every live refresh token and access token of the user's OIDC
 // sessions with the client. It succeeds when there is none. Users other than the caller need the
 // permission to write the user.
 //
-// The sessions are read from the eventstore and not from a projection, so none which is stored is
-// missed. A token exchange which runs at the same time may still answer with tokens, but the
-// revocation is final: the server does not accept them ([OIDCSessionWriteModel]).
-func (c *Commands) DisconnectOIDCClient(ctx context.Context, userID, clientID string) (_ *domain.ObjectDetails, err error) {
+// Only a client with an https client_id can be disconnected. liveSessions names the candidate
+// sessions, so that the eventstore is not searched for them; each one is loaded from the eventstore
+// and its user and client are checked again. A token exchange which runs at the same time may still
+// answer with tokens, but the revocation is final: the server does not accept them
+// ([OIDCSessionWriteModel]).
+func (c *Commands) DisconnectOIDCClient(ctx context.Context, userID, clientID string, liveSessions LiveOIDCSessionLookup) (_ *domain.ObjectDetails, err error) {
 	ctx, span := tracing.NewSpan(ctx)
 	defer func() { span.EndWithError(err) }()
 
-	if userID == "" || clientID == "" {
+	if userID == "" {
 		return nil, zerrors.ThrowInvalidArgument(nil, "COMMAND-Dc1id", "Errors.IDMissing")
+	}
+	if !domain.IsClientIDMetadataDocumentURL(clientID) {
+		return nil, zerrors.ThrowInvalidArgument(nil, "COMMAND-Dc2url", "Errors.Invalid.Argument")
 	}
 	if err = c.NewPermissionCheckUserWrite(ctx, true)("", userID); err != nil {
 		return nil, err
 	}
-
-	sessions := &userClientOIDCSessions{userID: userID, clientID: clientID}
-	if err = c.eventstore.FilterToQueryReducer(ctx, sessions); err != nil {
+	sessionIDs, err := liveSessions(ctx, userID, clientID)
+	if err != nil {
 		return nil, err
 	}
 
 	now := time.Now()
-	revocations := make([]eventstore.Command, 0, len(sessions.ids))
-	for _, id := range sessions.ids {
+	revocations := make([]eventstore.Command, 0, len(sessionIDs))
+	for _, id := range sessionIDs {
 		writeModel := NewOIDCSessionWriteModel(id, "")
 		if err = c.eventstore.FilterToQueryReducer(ctx, writeModel); err != nil {
 			return nil, err
@@ -74,39 +82,4 @@ func (wm *OIDCSessionWriteModel) revocation(ctx context.Context, now time.Time) 
 	default:
 		return nil
 	}
-}
-
-// userClientOIDCSessions collects the IDs of the OIDC sessions the user ever had with the client.
-type userClientOIDCSessions struct {
-	userID   string
-	clientID string
-
-	ids []string
-}
-
-// AppendEvents implements [eventstore.QueryReducer].
-func (s *userClientOIDCSessions) AppendEvents(events ...eventstore.Event) {
-	for _, event := range events {
-		if added, ok := event.(*oidcsession.AddedEvent); ok {
-			s.ids = append(s.ids, added.Aggregate().ID)
-		}
-	}
-}
-
-// Reduce implements [eventstore.QueryReducer].
-func (*userClientOIDCSessions) Reduce() error {
-	return nil
-}
-
-// Query implements [eventstore.QueryReducer].
-func (s *userClientOIDCSessions) Query() *eventstore.SearchQueryBuilder {
-	return eventstore.NewSearchQueryBuilder(eventstore.ColumnsEvent).
-		AddQuery().
-		AggregateTypes(oidcsession.AggregateType).
-		EventTypes(oidcsession.AddedType).
-		EventData(map[string]interface{}{
-			"userID":   s.userID,
-			"clientID": s.clientID,
-		}).
-		Builder()
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/zitadel/zitadel/internal/domain"
 	"github.com/zitadel/zitadel/internal/repository/oidcsession"
@@ -93,6 +94,24 @@ func Test_ConnectedAppSessionPrepares(t *testing.T) {
 			assertPrepare(t, tt.prepare, tt.object, tt.want.sqlExpectations, tt.want.err)
 		})
 	}
+}
+
+func Test_OIDCClientSessionIDsPrepare(t *testing.T) {
+	stmt := `SELECT projections.oidc_client_sessions_fork.id FROM projections.oidc_client_sessions_fork`
+	assertPrepare(t, prepareOIDCClientSessionIDsQuery, []string{"V2_1", "V2_2"},
+		mockQueries(regexp.QuoteMeta(stmt), []string{"id"}, [][]driver.Value{{"V2_1"}, {"V2_2"}}),
+		nil,
+	)
+}
+
+func Test_liveOIDCClientSessionCondition(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	stmt, args, err := liveOIDCClientSessionCondition(now).ToSql()
+	require.NoError(t, err)
+	assert.Equal(t, "(projections.oidc_client_sessions_fork.access_token_expiration > ?"+
+		" OR (projections.oidc_client_sessions_fork.refresh_token_expiration > ?"+
+		" AND projections.oidc_client_sessions_fork.refresh_token_idle_expiration > ?))", stmt)
+	assert.Equal(t, []interface{}{now, now, now}, args)
 }
 
 func Test_connectedApps(t *testing.T) {
