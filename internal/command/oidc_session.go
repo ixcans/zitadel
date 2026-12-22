@@ -388,6 +388,9 @@ type OIDCSessionEvents struct {
 	refreshTokenLifeTime     time.Duration
 	refreshTokenIdleLifetime time.Duration
 
+	// clientName is set by [WithClientName]
+	clientName string
+
 	// accessTokenID is set by the command
 	accessTokenID string
 
@@ -410,7 +413,7 @@ func (c *OIDCSessionEvents) AddSession(
 	preferredLanguage *language.Tag,
 	userAgent *domain.UserAgent,
 ) {
-	c.events = append(c.events, oidcsession.NewAddedEvent(
+	added := oidcsession.NewAddedEvent(
 		ctx,
 		c.oidcSessionWriteModel.aggregate,
 		userID,
@@ -424,7 +427,9 @@ func (c *OIDCSessionEvents) AddSession(
 		nonce,
 		preferredLanguage,
 		userAgent,
-	))
+	)
+	added.ClientName = c.clientName
+	c.events = append(c.events, added)
 }
 
 func (c *OIDCSessionEvents) SetAuthRequestCodeExchanged(ctx context.Context, model *AuthRequestWriteModel) error {
@@ -484,7 +489,11 @@ func (c *OIDCSessionEvents) RenewRefreshToken(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	c.events = append(c.events, oidcsession.NewRefreshTokenRenewedEvent(ctx, c.oidcSessionWriteModel.aggregate, refreshTokenID, c.refreshTokenIdleLifetime))
+	renewed := oidcsession.NewRefreshTokenRenewedEvent(ctx, c.oidcSessionWriteModel.aggregate, refreshTokenID, c.refreshTokenIdleLifetime)
+	if c.oidcSessionWriteModel.ClientName == "" {
+		renewed.ClientName = c.clientName
+	}
+	c.events = append(c.events, renewed)
 	return nil
 }
 

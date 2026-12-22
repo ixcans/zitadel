@@ -541,6 +541,7 @@ func (r *clientIDMetadataResolver) documentToClient(ctx context.Context, clientI
 		Settings:  cimdTokenSettings(r.accessTokenLifetime, r.idTokenLifetime),
 		// CIMD clients always use the v2 login; the base URI is applied per request.
 		LoginVersion: domain.LoginVersion2,
+		ClientName:   openRegistrationName(doc.ClientName),
 	}
 	return client, nil
 }

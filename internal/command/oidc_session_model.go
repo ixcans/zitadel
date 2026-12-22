@@ -36,6 +36,11 @@ type OIDCSessionWriteModel struct {
 	RefreshTokenExpiration     time.Time
 	RefreshTokenIdleExpiration time.Time
 	RefreshTokenIssuedAt       time.Time
+	ClientName                 string
+
+	// refreshTokenRevoked makes a revocation final: an event of an exchange which raced it and
+	// was stored after it must not bring the session back.
+	refreshTokenRevoked bool
 
 	aggregate *eventstore.Aggregate
 }
@@ -78,6 +83,7 @@ func (wm *OIDCSessionWriteModel) Query() *eventstore.SearchQueryBuilder {
 		EventTypes(
 			oidcsession.AddedType,
 			oidcsession.AccessTokenAddedType,
+			oidcsession.AccessTokenRevokedType,
 			oidcsession.RefreshTokenAddedType,
 			oidcsession.RefreshTokenRenewedType,
 			oidcsession.RefreshTokenRevokedType,
@@ -102,6 +108,7 @@ func (wm *OIDCSessionWriteModel) reduceAdded(e *oidcsession.AddedEvent) {
 	wm.Nonce = e.Nonce
 	wm.PreferredLanguage = e.PreferredLanguage
 	wm.UserAgent = e.UserAgent
+	wm.ClientName = e.ClientName
 	wm.State = domain.OIDCSessionStateActive
 	// the write model might be initialized without resource owner,
 	// so update the aggregate
@@ -111,6 +118,9 @@ func (wm *OIDCSessionWriteModel) reduceAdded(e *oidcsession.AddedEvent) {
 }
 
 func (wm *OIDCSessionWriteModel) reduceAccessTokenAdded(e *oidcsession.AccessTokenAddedEvent) {
+	if wm.refreshTokenRevoked {
+		return
+	}
 	wm.AccessTokenID = e.ID
 	wm.AccessTokenExpiration = e.CreationDate().Add(e.Lifetime)
 	wm.AccessTokenReason = e.Reason
@@ -123,6 +133,9 @@ func (wm *OIDCSessionWriteModel) reduceAccessTokenRevoked(e *oidcsession.AccessT
 }
 
 func (wm *OIDCSessionWriteModel) reduceRefreshTokenAdded(e *oidcsession.RefreshTokenAddedEvent) {
+	if wm.refreshTokenRevoked {
+		return
+	}
 	wm.RefreshTokenID = e.ID
 	wm.RefreshTokenExpiration = e.CreationDate().Add(e.Lifetime)
 	wm.RefreshTokenIdleExpiration = e.CreationDate().Add(e.IdleLifetime)
@@ -130,11 +143,18 @@ func (wm *OIDCSessionWriteModel) reduceRefreshTokenAdded(e *oidcsession.RefreshT
 }
 
 func (wm *OIDCSessionWriteModel) reduceRefreshTokenRenewed(e *oidcsession.RefreshTokenRenewedEvent) {
+	if wm.refreshTokenRevoked {
+		return
+	}
 	wm.RefreshTokenID = e.ID
 	wm.RefreshTokenIdleExpiration = e.CreationDate().Add(e.IdleLifetime)
+	if wm.ClientName == "" {
+		wm.ClientName = e.ClientName
+	}
 }
 
 func (wm *OIDCSessionWriteModel) reduceRefreshTokenRevoked(e *oidcsession.RefreshTokenRevokedEvent) {
+	wm.refreshTokenRevoked = true
 	wm.RefreshTokenID = ""
 	wm.RefreshTokenExpiration = e.CreationDate()
 	wm.RefreshTokenIdleExpiration = e.CreationDate()

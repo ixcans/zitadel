@@ -80,7 +80,13 @@ func oidcSessionOptions(client *Client) []command.OIDCSessionOption {
 	if !isClientIDMetadataDocumentClient(client.client.ClientID) {
 		return nil
 	}
-	return []command.OIDCSessionOption{command.WithMaxAccessTokenLifetime(clientIDMetadataMaxAccessTokenLifetime)}
+	options := []command.OIDCSessionOption{command.WithMaxAccessTokenLifetime(clientIDMetadataMaxAccessTokenLifetime)}
+	// Recorded with the session, so that the person's connected apps can be named without
+	// fetching a document again.
+	if client.client.ClientName != "" {
+		options = append(options, command.WithClientName(client.client.ClientName))
+	}
+	return options
 }
 
 // isClientIDMetadataDocumentClient reports whether clientID belongs to a client resolved from a

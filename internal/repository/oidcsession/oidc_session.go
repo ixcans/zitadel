@@ -34,6 +34,9 @@ type AddedEvent struct {
 	Nonce             string                      `json:"nonce,omitempty"`
 	PreferredLanguage *language.Tag               `json:"preferredLanguage,omitempty"`
 	UserAgent         *domain.UserAgent           `json:"userAgent,omitempty"`
+	// ClientName is the name a client with an https client_id gave itself, as it was when the
+	// person signed in (fork-only, set by the command).
+	ClientName string `json:"clientName_fork,omitempty"`
 }
 
 func (e *AddedEvent) Payload() interface{} {
@@ -200,6 +203,8 @@ type RefreshTokenRenewedEvent struct {
 
 	ID           string        `json:"id"`
 	IdleLifetime time.Duration `json:"idleLifetime"`
+	// ClientName is set when the session has none recorded yet (fork-only, set by the command).
+	ClientName string `json:"clientName_fork,omitempty"`
 }
 
 func (e *RefreshTokenRenewedEvent) Payload() interface{} {

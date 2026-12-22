@@ -88,6 +88,7 @@ var (
 	DebugEventsProjection               *handler.Handler
 	HostedLoginTranslationProjection    *handler.Handler
 	FederatedCredentialProjection       *handler.Handler
+	OIDCClientSessionProjection         *handler.Handler
 
 	ProjectGrantFields      *handler.FieldHandler
 	OrgDomainVerifiedFields *handler.FieldHandler
@@ -197,6 +198,7 @@ func Create(ctx context.Context, sqlClient *database.DB, es handler.EventStore, 
 	DebugEventsProjection = newDebugEventsProjection(ctx, applyCustomConfig(projectionConfig, config.Customizations["debug_events"]))
 	HostedLoginTranslationProjection = newHostedLoginTranslationProjection(ctx, applyCustomConfig(projectionConfig, config.Customizations["hosted_login_translation"]))
 	FederatedCredentialProjection = newFederatedCredentialProjection(ctx, applyCustomConfig(projectionConfig, config.Customizations["federated_credentials"]))
+	OIDCClientSessionProjection = newOIDCClientSessionProjection(ctx, applyCustomConfig(projectionConfig, config.Customizations["oidc_client_sessions"]))
 
 	ProjectGrantFields = newFillProjectGrantFields(applyCustomConfig(projectionConfig, config.Customizations[fieldsProjectGrant]))
 	OrgDomainVerifiedFields = newFillOrgDomainVerifiedFields(applyCustomConfig(projectionConfig, config.Customizations[fieldsOrgDomainVerified]))
@@ -398,5 +400,6 @@ func newProjectionsList() {
 		DebugEventsProjection,
 		HostedLoginTranslationProjection,
 		FederatedCredentialProjection,
+		OIDCClientSessionProjection,
 	}
 }

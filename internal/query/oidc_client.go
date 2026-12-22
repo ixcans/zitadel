@@ -46,6 +46,8 @@ type OIDCClient struct {
 	LoginBaseURI             *URL                       `json:"login_base_uri,omitempty"`
 	ProjectRoleKeys          []string                   `json:"project_role_keys,omitempty"`
 	Settings                 *OIDCSettings              `json:"settings,omitempty"`
+	// ClientName is the name a client resolved from a metadata document gives itself (fork-only).
+	ClientName string `json:"client_name,omitempty"`
 }
 
 type URL url.URL

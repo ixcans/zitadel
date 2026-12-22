@@ -16,6 +16,7 @@ type OIDCSessionOption func(*oidcSessionOptions)
 type oidcSessionOptions struct {
 	maxAccessTokenLifetime      time.Duration
 	federatedCredentialExchange *domain.FederatedCredentialExchange
+	clientName                  string
 }
 
 // WithMaxAccessTokenLifetime caps the lifetime of the access token issued with the session at
@@ -39,6 +40,14 @@ func WithFederatedCredentialExchange(exchange *domain.FederatedCredentialExchang
 	}
 }
 
+// WithClientName records with the session the name its client gives itself. A refresh records it
+// only for a session which has none yet.
+func WithClientName(name string) OIDCSessionOption {
+	return func(o *oidcSessionOptions) {
+		o.clientName = name
+	}
+}
+
 // applyOptions bounds the token lifetimes of c by opts and adds the events they ask for. It runs
 // after the lifetimes are read from the instance settings and before any token is added, so the
 // stored token expiration and the token handed to the client agree.
@@ -50,6 +59,7 @@ func (c *OIDCSessionEvents) applyOptions(ctx context.Context, opts []OIDCSession
 	if options.maxAccessTokenLifetime > 0 && c.accessTokenLifetime > options.maxAccessTokenLifetime {
 		c.accessTokenLifetime = options.maxAccessTokenLifetime
 	}
+	c.clientName = options.clientName
 	if exchange := options.federatedCredentialExchange; exchange != nil {
 		c.events = append(c.events, user.NewMachineFederatedCredentialExchangedEvent(ctx,
 			&user.NewAggregate(exchange.UserID, exchange.ResourceOwner).Aggregate,

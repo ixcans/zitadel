@@ -38,6 +38,10 @@ type OIDCSessionAccessTokenReadModel struct {
 	UserAgent             *domain.UserAgent
 	Reason                domain.TokenReason
 	Actor                 *domain.TokenActor
+
+	// refreshTokenRevoked makes a revocation final: an access token of an exchange which raced it
+	// and was stored after it is not active.
+	refreshTokenRevoked bool
 }
 
 func newOIDCSessionAccessTokenReadModel(id string) *OIDCSessionAccessTokenReadModel {
@@ -55,8 +59,10 @@ func (wm *OIDCSessionAccessTokenReadModel) Reduce() error {
 			wm.reduceAdded(e)
 		case *oidcsession.AccessTokenAddedEvent:
 			wm.reduceAccessTokenAdded(e)
-		case *oidcsession.AccessTokenRevokedEvent,
-			*oidcsession.RefreshTokenRevokedEvent:
+		case *oidcsession.AccessTokenRevokedEvent:
+			wm.reduceTokenRevoked(event)
+		case *oidcsession.RefreshTokenRevokedEvent:
+			wm.refreshTokenRevoked = true
 			wm.reduceTokenRevoked(event)
 		}
 	}
@@ -93,6 +99,9 @@ func (wm *OIDCSessionAccessTokenReadModel) reduceAdded(e *oidcsession.AddedEvent
 }
 
 func (wm *OIDCSessionAccessTokenReadModel) reduceAccessTokenAdded(e *oidcsession.AccessTokenAddedEvent) {
+	if wm.refreshTokenRevoked {
+		return
+	}
 	wm.AccessTokenID = e.ID
 	wm.AccessTokenCreation = e.CreationDate()
 	wm.AccessTokenExpiration = e.CreationDate().Add(e.Lifetime)
