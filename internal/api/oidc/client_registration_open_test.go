@@ -141,7 +141,12 @@ func TestOpenClientRegistration_DeniedHosts(t *testing.T) {
 	_, err := resolver.ResolveClient(ctx, resp.ClientID)
 	require.NoError(t, err)
 
-	resolver.deniedRedirectHosts = openRegistrationDeniedHosts(OpenClientRegistrationConfig{DeniedRedirectHosts: []string{" Bad.Example. ", ""}})
+	for _, entry := range []string{"https://bad.example", "*.bad.example", "bad.example:443", "bad.example/cb", "bücher.example", "localhost"} {
+		_, err := openRegistrationDeniedHosts(OpenClientRegistrationConfig{DeniedRedirectHosts: []string{entry}})
+		require.Error(t, err, entry)
+	}
+	resolver.deniedRedirectHosts, err = openRegistrationDeniedHosts(OpenClientRegistrationConfig{DeniedRedirectHosts: []string{" Bad.Example. ", ""}})
+	require.NoError(t, err)
 	assert.Equal(t, []string{"bad.example"}, resolver.deniedRedirectHosts)
 	_, err = resolver.ResolveClient(ctx, resp.ClientID)
 	require.ErrorIs(t, err, oidc.ErrInvalidClient())
@@ -190,6 +195,23 @@ func TestClientIDMetadataDocumentResponseMode(t *testing.T) {
 	assert.Error(t, checkClientIDMetadataDocumentResponseMode(document, oidc.ResponseModeFragment))
 	assert.Error(t, checkClientIDMetadataDocumentResponseMode(document, oidc.ResponseModeFormPost))
 	assert.NoError(t, checkClientIDMetadataDocumentResponseMode("123456", oidc.ResponseModeFragment), "a registered application")
+}
+
+func TestIsPublicHostName(t *testing.T) {
+	for host, want := range map[string]bool{
+		"app.example.com":       true,
+		"xn--bcher-kva.example": true,
+		"XN--BCHER-KVA.example": true,
+		"xn--example-.com":      false,
+		"a.example.":            false,
+		"example":               false,
+		"127.0.0.1":             false,
+	} {
+		assert.Equal(t, want, isPublicHostName(host), host)
+	}
+	for _, uri := range []string{"https://a.example/a%20b", "https://a.example/cb?x=a+b", "http://127.0.0.1/a%2Fb"} {
+		assert.False(t, openRegistrationRedirectURISupported(uri), uri)
+	}
 }
 
 func TestParseOpenRegistration(t *testing.T) {

@@ -13,10 +13,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/zitadel/oidc/v3/pkg/op"
+	"golang.org/x/net/idna"
 
 	"github.com/zitadel/zitadel/internal/api/authz"
 	"github.com/zitadel/zitadel/internal/domain"
 	"github.com/zitadel/zitadel/internal/query"
+	"github.com/zitadel/zitadel/internal/zerrors"
 )
 
 // Open dynamic client registration: a client that registers without a token.
@@ -70,15 +72,21 @@ type OpenClientRegistrationConfig struct {
 	DeniedRedirectHosts []string
 }
 
-// openRegistrationDeniedHosts returns the configured hosts as they are compared.
-func openRegistrationDeniedHosts(config OpenClientRegistrationConfig) []string {
+// openRegistrationDeniedHosts returns the configured hosts as they are compared. An entry that is not a
+// host name, such as a URL or a wildcard, would never match, so it is an error instead of being ignored.
+func openRegistrationDeniedHosts(config OpenClientRegistrationConfig) ([]string, error) {
 	hosts := make([]string, 0, len(config.DeniedRedirectHosts))
-	for _, host := range config.DeniedRedirectHosts {
-		if host = comparableHost(host); host != "" {
-			hosts = append(hosts, host)
+	for _, entry := range config.DeniedRedirectHosts {
+		host := comparableHost(entry)
+		if host == "" {
+			continue
 		}
+		if !isPublicHostName(host) {
+			return nil, zerrors.ThrowInvalidArgumentf(nil, "OIDC-dE3ny", "invalid open client registration denied redirect host %q", entry)
+		}
+		hosts = append(hosts, host)
 	}
-	return hosts
+	return hosts, nil
 }
 
 func comparableHost(host string) string {
@@ -207,12 +215,14 @@ func openRegistrationRedirectURIs(uris []string) []string {
 }
 
 func openRegistrationRedirectURISupported(raw string) bool {
+	// Only what every browser reads the same way: printable ASCII without a backslash or a fragment. An
+	// authorization request is compared unescaped as well as raw, so an address with an escape could be
+	// registered but never used.
+	if strings.ContainsAny(raw, "#\\%+") || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return false
+	}
 	if _, ok := parseLoopbackRedirectURI(raw); ok {
 		return true
-	}
-	// Only what every browser reads the same way: printable ASCII without a backslash or a fragment.
-	if strings.ContainsAny(raw, "#\\") || strings.ContainsFunc(raw, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return false
 	}
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.Opaque == "" && u.User == nil && isPublicHostName(u.Hostname())
@@ -220,12 +230,22 @@ func openRegistrationRedirectURISupported(raw string) bool {
 
 // isPublicHostName reports whether host is a name of more than one label whose last label starts with a
 // letter. That leaves out localhost, IPv6 addresses and every spelling of an IPv4 address a browser
-// accepts, such as 2130706433 or 0x7f.1.
+// accepts, such as 2130706433 or 0x7f.1. An encoded international name must be the encoding of the name
+// it stands for, so it cannot be read as another host.
 func isPublicHostName(host string) bool {
 	labels := strings.Split(strings.ToLower(host), ".")
 	last := labels[len(labels)-1]
 	if len(labels) < 2 || last == "" || last == localhost || last[0] < 'a' || last[0] > 'z' {
 		return false
+	}
+	if strings.Contains(host, "xn--") || strings.Contains(host, "XN--") {
+		unicodeHost, err := idna.Lookup.ToUnicode(host)
+		if err != nil {
+			return false
+		}
+		if ascii, err := idna.Lookup.ToASCII(unicodeHost); err != nil || ascii != strings.ToLower(host) {
+			return false
+		}
 	}
 	return !slices.ContainsFunc(labels, func(label string) bool {
 		return label == "" || strings.ContainsFunc(label, func(r rune) bool {

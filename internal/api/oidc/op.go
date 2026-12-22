@@ -147,7 +147,10 @@ func NewServer(
 	// The document fetch has its own public-only client, not the shared httpClient: see
 	// internal/publicfetch.
 	clientIDMetadataResolver := newClientIDMetadataResolver(publicfetch.NewClient(), clientIDMetadataAllowlist, clientIDMetadataDocumentCache, config.DefaultAccessTokenLifetime, config.DefaultIdTokenLifetime, fallbackLogger)
-	clientIDMetadataResolver.deniedRedirectHosts = openRegistrationDeniedHosts(config.OpenClientRegistration)
+	clientIDMetadataResolver.deniedRedirectHosts, err = openRegistrationDeniedHosts(config.OpenClientRegistration)
+	if err != nil {
+		return nil, err
+	}
 	storage := newStorage(config, command, query, repo, authAlg, es, ContextToIssuer, federatedLogoutCache, clientIDMetadataResolver)
 	keyCache := newPublicKeyCache(ctx, config.PublicKeyCacheMaxAge, queryKeyFunc(query))
 	accessTokenKeySet := newOidcKeySet(keyCache, withKeyExpiryCheck(true))
