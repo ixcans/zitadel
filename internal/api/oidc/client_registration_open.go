@@ -1,0 +1,250 @@
+package oidc
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/zitadel/oidc/v3/pkg/op"
+
+	"github.com/zitadel/zitadel/internal/api/authz"
+	"github.com/zitadel/zitadel/internal/domain"
+	"github.com/zitadel/zitadel/internal/query"
+)
+
+// Open dynamic client registration: a client that registers without a token.
+//
+// Anyone can call the endpoint, so such a registration proves nothing about the client and is not
+// stored. The client_id returned is an https URL under the issuer's registration endpoint whose
+// last path segment is the registered metadata itself, encoded. Resolving the client decodes it.
+// So there is no row an anonymous caller could create, and nothing to expire or clean up.
+//
+// The client_id needs no signature: whoever builds one by hand gets exactly what the endpoint would
+// have returned for the same metadata, because both go through the same checks.
+//
+// Because the client_id is an https URL, the client is a Client ID Metadata Document client to every
+// rule that asks: the scope and audience policy, PKCE with S256, token format and lifetimes, token
+// ownership, and the consent a login UI asks for. It differs in one point. A document is served from
+// an origin and may only redirect there; a registration has no origin, so any https redirect URI is
+// accepted, next to loopback ones. A login UI must therefore show where the result goes, and must not
+// show the issuer's host as the client's own.
+//
+// It works only while the instance enables dynamic client registration and allows it without
+// authentication. Turning either off stops every such client at once.
+
+const (
+	// openRegistrationPath is the path below the issuer all these client_ids share. A login UI
+	// recognises them by it.
+	openRegistrationPath = "/oauth/v2/register/c1/"
+	// The client_id travels in every authorization request and access token, so it is kept short.
+	openRegistrationMaxClientIDLength = 1024
+	openRegistrationMaxNameLength     = 80
+	openRegistrationMaxRedirectURIs   = 5
+)
+
+// openRegistration is the metadata a client_id carries.
+type openRegistration struct {
+	Name         string   `json:"n,omitempty"`
+	RedirectURIs []string `json:"r"`
+	Refresh      bool     `json:"t,omitempty"`
+}
+
+// openRegistrationEnabled reports whether the instance in ctx lets a client register without a token.
+func openRegistrationEnabled(ctx context.Context) bool {
+	instance := authz.GetInstance(ctx)
+	return instance.EnableDynamicClientRegistration() && instance.AllowUnauthenticatedDynamicClientRegistration()
+}
+
+// openRegistrationPrefix returns what every client_id of the issuer in ctx starts with, or "" when
+// the issuer is not served over https, as a client_id is an https URL.
+func openRegistrationPrefix(ctx context.Context) string {
+	issuer, err := url.Parse(op.IssuerFromContext(ctx))
+	if err != nil || issuer.Scheme != "https" || issuer.Host == "" {
+		return ""
+	}
+	return "https://" + issuer.Host + openRegistrationPath
+}
+
+// isOpenRegistrationClientID reports whether clientID is one of the issuer in ctx, whatever it carries.
+func isOpenRegistrationClientID(ctx context.Context, clientID string) bool {
+	prefix := openRegistrationPrefix(ctx)
+	return prefix != "" && strings.HasPrefix(clientID, prefix)
+}
+
+// newOpenRegistration checks the metadata of a registration request and keeps what is supported. As
+// RFC 7591 section 2 allows, the rest is left out and the response says what was registered:
+// redirect URIs that are neither https nor loopback, grant types other than the authorization code and
+// refresh token, and any client authentication method, as the client is public.
+func newOpenRegistration(req *clientRegistrationRequest) (*openRegistration, *registrationError) {
+	if req.JWKsURI != "" || len(req.JWKs) > 0 {
+		return nil, newRegistrationError(registrationErrorInvalidClientMetadata, "jwks and jwks_uri are not supported")
+	}
+	grantTypes, ok := cimdGrantTypes(req.GrantTypes)
+	if !ok {
+		return nil, newRegistrationError(registrationErrorInvalidClientMetadata, "the authorization_code grant type is required")
+	}
+	if len(req.ResponseTypes) > 0 && !slices.ContainsFunc(req.ResponseTypes, func(t string) bool { return normalizeResponseType(t) == "code" }) {
+		return nil, newRegistrationError(registrationErrorInvalidClientMetadata, "the code response type is required")
+	}
+	registration := &openRegistration{
+		Name:         openRegistrationName(req.ClientName),
+		RedirectURIs: openRegistrationRedirectURIs(req.RedirectURIs),
+		Refresh:      slices.Contains(grantTypes, domain.OIDCGrantTypeRefreshToken),
+	}
+	if regErr := registration.check(); regErr != nil {
+		return nil, regErr
+	}
+	return registration, nil
+}
+
+// check applies the rules a registration must satisfy whether it comes from a request or a client_id.
+func (r *openRegistration) check() *registrationError {
+	if len(r.RedirectURIs) == 0 {
+		return newRegistrationError(registrationErrorInvalidRedirectURI, "at least one https or loopback redirect_uri is required")
+	}
+	if len(r.RedirectURIs) > openRegistrationMaxRedirectURIs {
+		return newRegistrationError(registrationErrorInvalidRedirectURI, "too many redirect_uris")
+	}
+	if !slices.Equal(r.RedirectURIs, openRegistrationRedirectURIs(r.RedirectURIs)) {
+		return newRegistrationError(registrationErrorInvalidRedirectURI, "a redirect_uri is not supported")
+	}
+	if r.Name != openRegistrationName(r.Name) {
+		return newRegistrationError(registrationErrorInvalidClientMetadata, "the client_name is not supported")
+	}
+	return nil
+}
+
+// openRegistrationName returns name without characters that do not print, which could disguise it on a
+// consent page, cut to openRegistrationMaxNameLength.
+func openRegistrationName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, name)
+	name = strings.TrimSpace(name)
+	if runes := []rune(name); len(runes) > openRegistrationMaxNameLength {
+		name = strings.TrimSpace(string(runes[:openRegistrationMaxNameLength]))
+	}
+	return name
+}
+
+// openRegistrationRedirectURIs returns the distinct https and loopback URIs of uris, in order.
+func openRegistrationRedirectURIs(uris []string) []string {
+	kept := make([]string, 0, len(uris))
+	for _, raw := range trimSpaceSlice(uris) {
+		if openRegistrationRedirectURISupported(raw) && !slices.Contains(kept, raw) {
+			kept = append(kept, raw)
+		}
+	}
+	return kept
+}
+
+func openRegistrationRedirectURISupported(raw string) bool {
+	if _, ok := parseLoopbackRedirectURI(raw); ok {
+		return true
+	}
+	if strings.ContainsAny(raw, "#\\") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Opaque == "" && u.Hostname() != "" && u.User == nil
+}
+
+func (r *openRegistration) grantTypes() []domain.OIDCGrantType {
+	if r.Refresh {
+		return []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode, domain.OIDCGrantTypeRefreshToken}
+	}
+	return []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode}
+}
+
+func (r *openRegistration) applicationType() domain.OIDCApplicationType {
+	if cimdHasLoopbackRedirectURI(r.RedirectURIs) {
+		return domain.OIDCApplicationTypeNative
+	}
+	return domain.OIDCApplicationTypeWeb
+}
+
+// clientID returns the client_id that carries r, or "" when it cannot be one.
+func (r *openRegistration) clientID(ctx context.Context) string {
+	prefix := openRegistrationPrefix(ctx)
+	payload, err := json.Marshal(r)
+	if prefix == "" || err != nil {
+		return ""
+	}
+	clientID := prefix + base64.RawURLEncoding.EncodeToString(payload)
+	if len(clientID) > openRegistrationMaxClientIDLength || !domain.IsClientIDMetadataDocumentURL(clientID) {
+		return ""
+	}
+	return clientID
+}
+
+// parseOpenRegistration returns the registration clientID carries. Only the exact client_id the
+// endpoint returns for a registration is accepted, so a registration has one client_id.
+func parseOpenRegistration(ctx context.Context, clientID string) (*openRegistration, bool) {
+	if len(clientID) > openRegistrationMaxClientIDLength || !isOpenRegistrationClientID(ctx, clientID) {
+		return nil, false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(clientID, openRegistrationPrefix(ctx)))
+	if err != nil {
+		return nil, false
+	}
+	registration := new(openRegistration)
+	if err := json.Unmarshal(payload, registration); err != nil {
+		return nil, false
+	}
+	if registration.check() != nil || registration.clientID(ctx) != clientID {
+		return nil, false
+	}
+	return registration, true
+}
+
+// client returns the public client r describes, with the settings of a client resolved from a
+// document.
+func (r *openRegistration) client(ctx context.Context, clientID string, accessTokenLifetime, idTokenLifetime time.Duration) *query.OIDCClient {
+	return &query.OIDCClient{
+		InstanceID:      authz.GetInstance(ctx).InstanceID(),
+		ClientID:        clientID,
+		State:           domain.AppStateActive,
+		RedirectURIs:    r.RedirectURIs,
+		ResponseTypes:   []domain.OIDCResponseType{domain.OIDCResponseTypeCode},
+		GrantTypes:      r.grantTypes(),
+		ApplicationType: r.applicationType(),
+		AuthMethodType:  domain.OIDCAuthMethodTypeNone,
+		AccessTokenType: domain.OIDCTokenTypeJWT,
+		Settings:        cimdTokenSettings(accessTokenLifetime, idTokenLifetime),
+		LoginVersion:    domain.LoginVersion2,
+	}
+}
+
+// openClientRegistration answers a registration request without a token.
+func (s *Server) openClientRegistration(ctx context.Context, w http.ResponseWriter, req *clientRegistrationRequest) {
+	registration, regErr := newOpenRegistration(req)
+	if regErr != nil {
+		s.writeRegistrationError(ctx, w, regErr)
+		return
+	}
+	clientID := registration.clientID(ctx)
+	if clientID == "" {
+		s.writeRegistrationError(ctx, w, newRegistrationError(registrationErrorInvalidClientMetadata, "the client metadata is too long"))
+		return
+	}
+	s.writeRegistrationJSON(ctx, w, http.StatusCreated, &clientRegistrationResponse{
+		ClientID:                clientID,
+		ClientIDIssuedAt:        time.Now().Unix(),
+		RedirectURIs:            registration.RedirectURIs,
+		ResponseTypes:           []string{"code"},
+		GrantTypes:              grantTypesToRegistration(registration.grantTypes()),
+		ApplicationType:         applicationTypeToRegistration(registration.applicationType()),
+		ClientName:              registration.Name,
+		TokenEndpointAuthMethod: "none",
+	})
+}

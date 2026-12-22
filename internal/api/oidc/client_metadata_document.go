@@ -301,6 +301,11 @@ func (r *clientIDMetadataResolver) Handles(ctx context.Context, clientID string)
 	if r == nil {
 		return false
 	}
+	// A client_id under the issuer's own registration endpoint carries its metadata and is never
+	// fetched, whatever the document settings allow.
+	if isOpenRegistrationClientID(ctx, clientID) {
+		return openRegistrationEnabled(ctx)
+	}
 	return authz.GetInstance(ctx).EnableClientIDMetadataDocument() && r.allowed(ctx, clientID)
 }
 
@@ -328,6 +333,13 @@ func (r *clientIDMetadataResolver) allowed(ctx context.Context, clientID string)
 // waits on its own context, so a disconnected caller returns immediately instead of blocking on
 // the shared work.
 func (r *clientIDMetadataResolver) ResolveClient(ctx context.Context, clientID string) (*query.OIDCClient, error) {
+	if isOpenRegistrationClientID(ctx, clientID) {
+		registration, ok := parseOpenRegistration(ctx, clientID)
+		if !ok || !openRegistrationEnabled(ctx) {
+			return nil, r.invalidClient(ctx, nil, "client_id is not a valid registration")
+		}
+		return forRequest(ctx, registration.client(ctx, clientID, r.accessTokenLifetime, r.idTokenLifetime)), nil
+	}
 	instanceID := authz.GetInstance(ctx).InstanceID()
 	if !r.allowed(ctx, clientID) {
 		return nil, r.invalidClient(ctx, nil, "client_id is not an allowed client id metadata document url")

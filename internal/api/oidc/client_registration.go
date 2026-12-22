@@ -32,7 +32,14 @@ func (s *Server) dynamicClientRegistration(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	ctx, resourceOwner, err := s.dynamicClientRegistrationResourceOwner(ctx, r)
+	// Without a token nothing vouches for the client, so its registration is not stored
+	// (client_registration_open.go).
+	open := bearerToken(r) == "" && openRegistrationEnabled(ctx)
+	var resourceOwner string
+	var err error
+	if !open {
+		ctx, resourceOwner, err = s.dynamicClientRegistrationResourceOwner(ctx, r)
+	}
 	if err != nil {
 		switch {
 		// The caller authenticated but is not allowed to register clients: RFC 6750 §3.1
@@ -57,6 +64,11 @@ func (s *Server) dynamicClientRegistration(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		s.writeRegistrationError(ctx, w, newRegistrationError(registrationErrorInvalidClientMetadata, "the request body could not be parsed"))
+		return
+	}
+
+	if open {
+		s.openClientRegistration(ctx, w, &req)
 		return
 	}
 
@@ -98,19 +110,15 @@ func (s *Server) dynamicClientRegistration(w http.ResponseWriter, r *http.Reques
 // dedicated ORG_DYNAMIC_CLIENT_REGISTRAR role — without gaining write access to existing
 // applications.
 //
-// In open mode (allow_unauthenticated in the instance's security settings) no token is
-// required and no permission is checked, as required by the Model Context Protocol flow.
-// Those clients are homed in the instance's default organization.
+// In open mode (allow_unauthenticated in the instance's security settings) a request without a
+// token does not get here: it is answered without storing anything (client_registration_open.go).
 //
 // The check runs before any state is created, so it also gates the auto-provisioning of the
 // organization's dedicated DCR project.
 func (s *Server) dynamicClientRegistrationResourceOwner(ctx context.Context, r *http.Request) (context.Context, string, error) {
 	token := bearerToken(r)
 	if token == "" {
-		if !authz.GetInstance(ctx).AllowUnauthenticatedDynamicClientRegistration() {
-			return ctx, "", zerrors.ThrowUnauthenticated(nil, "OIDC-Eich8", "Errors.Token.Invalid")
-		}
-		return ctx, authz.GetInstance(ctx).DefaultOrganisationID(), nil
+		return ctx, "", zerrors.ThrowUnauthenticated(nil, "OIDC-Eich8", "Errors.Token.Invalid")
 	}
 
 	accessToken, err := s.verifyAccessToken(ctx, token)
