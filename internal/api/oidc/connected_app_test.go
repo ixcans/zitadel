@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/zitadel/zitadel/internal/query"
 )
 
 func TestConnectedAppIdentity(t *testing.T) {
@@ -59,4 +61,10 @@ func TestConnectedAppIdentity(t *testing.T) {
 			assert.Equal(t, tt.wantHosts, hosts)
 		})
 	}
+}
+
+// The name of a client resolved from a document is passed on to be recorded with its session.
+func TestOIDCSessionOptions_clientName(t *testing.T) {
+	client := &Client{client: &query.OIDCClient{ClientID: "https://app.example.com/client", ClientName: "App"}}
+	assert.Len(t, oidcSessionOptions(client), 2)
 }

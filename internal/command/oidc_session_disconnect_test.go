@@ -166,3 +166,15 @@ func TestOIDCSessionWriteModel_revocationIsFinal(t *testing.T) {
 	assert.Error(t, wm.CheckRefreshToken("rt_2"))
 	assert.Error(t, wm.CheckAccessToken("at_2"))
 }
+
+func TestOIDCSessionEvents_recordsClientName(t *testing.T) {
+	ctx := context.Background()
+	cmd := &OIDCSessionEvents{oidcSessionWriteModel: NewOIDCSessionWriteModel("V2_1", "org1")}
+	cmd.applyOptions(ctx, []OIDCSessionOption{WithClientName("App")})
+	cmd.AddSession(ctx, "userID", "org1", "sessionID", "https://app.example.com/client", nil, nil, nil, testNow, "", nil, nil)
+
+	require.Len(t, cmd.events, 1)
+	added, ok := cmd.events[0].(*oidcsession.AddedEvent)
+	require.True(t, ok)
+	assert.Equal(t, "App", added.ClientName)
+}
