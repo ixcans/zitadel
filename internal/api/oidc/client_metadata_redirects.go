@@ -13,13 +13,14 @@ import (
 //
 // A document may authorize redirects back to the origin that serves it (originMatchedURIs, the
 // trust anchor) and, so that a desktop or command-line tool can receive the result on the
-// person's own computer, to loopback addresses (RFC 8252, section 7.3):
+// person's own computer, to loopback addresses (RFC 8252, section 7.3).
 //
-//   - http://127.0.0.1:{port}/{path} and http://[::1]:{port}/{path}: an authorization request may
-//     use any port, as a tool listens on whatever port is free; the scheme, the host and the path
-//     (and query) must match a listed address.
-//   - http://localhost:{port}/{path}: accepted only exactly as listed, port included, because the
-//     name can resolve to something other than the loopback interface.
+// The accepted hosts are 127.0.0.1, [::1] and localhost, with the http scheme. An authorization
+// request may use any port, as a tool listens on whatever port is free; the scheme, the host and
+// the path (and query) must match a listed address. RFC 8252 section 8.3 recommends the IP
+// literals over localhost to the client, but command-line tools list localhost without a port and
+// pick one at sign-in, so an exact match could never accept them. PKCE, required of these clients,
+// binds the code to the program that started the sign-in.
 //
 // Any other address that is not on the client_id's origin (another https host, any other http
 // host, a custom scheme) is dropped from the document as before. A client that lists a loopback
@@ -56,13 +57,14 @@ func cimdHasLoopbackRedirectURI(uris []string) bool {
 
 // cimdRedirectURIAllowed reports whether an authorization request of a client resolved from a
 // document may use requested as its redirect URI, given the client's redirect URIs: a listed URI
-// matches exactly, and a loopback IP literal matches a listed one that differs only in its port.
+// matches exactly, and a loopback address matches a listed one that differs only in its port. The
+// host is compared as written: a listed localhost does not admit 127.0.0.1, or the reverse.
 func cimdRedirectURIAllowed(registered []string, requested string) bool {
 	if slices.Contains(registered, requested) {
 		return true
 	}
 	requestedURL, ok := parseLoopbackRedirectURI(requested)
-	if !ok || requestedURL.Hostname() == localhost {
+	if !ok {
 		return false
 	}
 	for _, raw := range registered {

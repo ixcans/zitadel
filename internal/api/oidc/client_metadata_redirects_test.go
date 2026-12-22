@@ -94,6 +94,8 @@ func TestCIMDRedirectURIAllowed(t *testing.T) {
 		{"listed IPv6 loopback address", "http://[::1]/v6", true},
 		{"IPv6 loopback on a port", "http://[::1]:49152/v6", true},
 		{"listed localhost address", "http://localhost:8080/cb", true},
+		{"localhost on another port", "http://localhost:49152/cb", true},
+		{"localhost without a port", "http://localhost/cb", true},
 
 		{"loopback with another path", "http://127.0.0.1:49152/other", false},
 		{"loopback with another path case", "http://127.0.0.1:3000/Callback", false},
@@ -101,8 +103,11 @@ func TestCIMDRedirectURIAllowed(t *testing.T) {
 		{"loopback with https", "https://127.0.0.1:3000/callback", false},
 		{"IPv6 loopback where only IPv4 is listed for the path", "http://[::1]:3000/callback", false},
 		{"IPv4 loopback where only IPv6 is listed for the path", "http://127.0.0.1:3000/v6", false},
-		{"localhost on another port", "http://localhost:8081/cb", false},
-		{"unlisted localhost address", "http://localhost:3000/callback", false},
+		{"localhost where only IP literals are listed for the path", "http://localhost:3000/callback", false},
+		{"localhost with another path", "http://localhost:8080/other", false},
+		{"localhost with a query", "http://localhost:49152/cb?x=1", false},
+		{"localhost with https", "https://localhost:8080/cb", false},
+		{"host that starts with localhost", "http://localhost.evil.example.com/cb", false},
 		{"IP literal where only localhost is listed", "http://127.0.0.1:8080/cb", false},
 		{"another loopback IPv4 address", "http://127.0.0.2:3000/callback", false},
 		{"another spelling of the IPv6 loopback address", "http://[0:0:0:0:0:0:0:1]:3000/callback", false},
@@ -166,6 +171,7 @@ func TestClientIDMetadataResolver_LoopbackRedirects(t *testing.T) {
 		"http://127.0.0.1/callback",
 		"http://[::1]:49152/callback",
 		"http://localhost:8080/cb",
+		"http://localhost:49152/cb",
 		url.QueryEscape("http://127.0.0.1:49152/callback"),
 	} {
 		t.Run("accepted "+uri, func(t *testing.T) {
@@ -174,7 +180,7 @@ func TestClientIDMetadataResolver_LoopbackRedirects(t *testing.T) {
 	}
 	for _, uri := range []string{
 		"http://localhost:49152/callback",
-		"http://localhost:8081/cb",
+		"http://localhost:49152/other",
 		"https://localhost:3000/callback",
 		"https://127.0.0.1:3000/callback",
 		"http://127.0.0.1:49152/other",
@@ -217,6 +223,17 @@ func TestClientIDMetadataResolver_RedirectTypes(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, domain.OIDCApplicationTypeNative, client.ApplicationType)
 		assert.Equal(t, []string{"http://127.0.0.1/callback"}, client.RedirectURIs)
+	})
+	t.Run("loopback listed without a port admits any port", func(t *testing.T) {
+		resolved, err := resolve(t, func(string) []string {
+			return []string{"http://localhost/callback", "http://127.0.0.1/callback"}
+		})
+		require.NoError(t, err)
+		client := ClientFromBusiness(resolved, "", "")
+		for _, uri := range []string{"http://localhost:49152/callback", "http://127.0.0.1:49152/callback"} {
+			assert.NoError(t, verifyClientIDMetadataRedirectURI(client, uri))
+			assert.NoError(t, op.ValidateAuthReqRedirectURI(client, uri, oidc.ResponseTypeCode))
+		}
 	})
 	t.Run("custom scheme only is rejected", func(t *testing.T) {
 		_, err := resolve(t, func(string) []string { return []string{"myapp://callback"} })
