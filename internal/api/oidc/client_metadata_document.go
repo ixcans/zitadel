@@ -457,9 +457,9 @@ func (r *clientIDMetadataResolver) fetchAndValidate(ctx context.Context, clientI
 
 // documentToClient maps a validated metadata document to a synthetic public OIDC client.
 // CIMD clients are always public and identified by an HTTPS URL, so they are treated as web
-// clients without a project, secret or dev mode. The reused RFC 7591 mappers reject
-// unsupported grant, response and application types; the origin match restricts the redirect
-// URIs to the client_id origin.
+// clients without a project, secret or dev mode. The reused RFC 7591 mappers reject unsupported
+// response and application types, and unsupported grant types are ignored (cimdGrantTypes); the
+// redirect URIs are restricted to the client_id origin and loopback addresses.
 func (r *clientIDMetadataResolver) documentToClient(ctx context.Context, clientID string, clientURL *url.URL, doc *clientIDMetadataDocument) (*query.OIDCClient, error) {
 	if doc.JWKsURI != "" || len(doc.JWKs) > 0 {
 		return nil, r.invalidClient(ctx, nil, "jwks and jwks_uri are not supported for client id metadata documents")
@@ -476,12 +476,9 @@ func (r *clientIDMetadataResolver) documentToClient(ctx context.Context, clientI
 	if _, regErr := registrationApplicationTypeToDomain(doc.ApplicationType, doc.RedirectURIs); regErr != nil {
 		return nil, r.invalidClient(ctx, regErr, regErr.ErrorDescription)
 	}
-	grantTypes, regErr := registrationGrantTypesToDomain(doc.GrantTypes)
-	if regErr != nil {
-		return nil, r.invalidClient(ctx, regErr, regErr.ErrorDescription)
-	}
-	if !cimdGrantTypesAllowed(grantTypes) {
-		return nil, r.invalidClient(ctx, nil, "only the authorization_code and refresh_token grant types are supported for client id metadata documents")
+	grantTypes, ok := cimdGrantTypes(doc.GrantTypes)
+	if !ok {
+		return nil, r.invalidClient(ctx, nil, "the authorization_code grant type is required for client id metadata documents")
 	}
 	responseTypes, regErr := registrationResponseTypesToDomain(doc.ResponseTypes)
 	if regErr != nil {

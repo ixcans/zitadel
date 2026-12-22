@@ -20,22 +20,38 @@ import (
 	"github.com/zitadel/zitadel/internal/query"
 )
 
-func TestCIMDGrantTypesAllowed(t *testing.T) {
+func TestCIMDGrantTypes(t *testing.T) {
+	const (
+		code     = "authorization_code"
+		refresh  = "refresh_token"
+		device   = "urn:ietf:params:oauth:grant-type:device_code"
+		exchange = "urn:ietf:params:oauth:grant-type:token-exchange"
+		bearer   = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+	)
+	codeOnly := []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode}
+	codeAndRefresh := []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode, domain.OIDCGrantTypeRefreshToken}
 	tests := []struct {
-		name       string
-		grantTypes []domain.OIDCGrantType
-		want       bool
+		name     string
+		declared []string
+		want     []domain.OIDCGrantType
+		wantOK   bool
 	}{
-		{"authorization code", []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode}, true},
-		{"authorization code and refresh token", []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode, domain.OIDCGrantTypeRefreshToken}, true},
-		{"implicit", []domain.OIDCGrantType{domain.OIDCGrantTypeImplicit}, false},
-		{"device code", []domain.OIDCGrantType{domain.OIDCGrantTypeDeviceCode}, false},
-		{"token exchange", []domain.OIDCGrantType{domain.OIDCGrantTypeTokenExchange}, false},
-		{"an allowed grant does not admit a refused one", []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode, domain.OIDCGrantTypeTokenExchange}, false},
+		{"none declared", nil, codeOnly, true},
+		{"authorization code", []string{code}, codeOnly, true},
+		{"authorization code and refresh token", []string{code, refresh}, codeAndRefresh, true},
+		{"device code is ignored", []string{code, refresh, device}, codeAndRefresh, true},
+		{"jwt bearer is ignored", []string{code, refresh, bearer}, codeAndRefresh, true},
+		{"token exchange and implicit are ignored", []string{exchange, "implicit", code}, codeOnly, true},
+		{"unknown value is ignored", []string{code, "urn:example:unknown"}, codeOnly, true},
+		{"repeated values are kept once", []string{code, code}, codeOnly, true},
+		{"refresh token alone", []string{refresh}, []domain.OIDCGrantType{domain.OIDCGrantTypeRefreshToken}, false},
+		{"only ignored grants", []string{"implicit", device, exchange, bearer}, []domain.OIDCGrantType{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, cimdGrantTypesAllowed(tt.grantTypes))
+			got, ok := cimdGrantTypes(tt.declared)
+			assert.Equal(t, tt.want, got)
+			assert.Equal(t, tt.wantOK, ok)
 		})
 	}
 }
@@ -68,8 +84,18 @@ func TestClientIDMetadataResolver_TokenRules(t *testing.T) {
 	ctx := testResolverContext()
 	server := newMetadataServer(t, http.StatusOK, "", func(clientID string) clientRegistrationRequest {
 		return clientRegistrationRequest{
-			RedirectURIs:            []string{clientID + "/callback"},
-			GrantTypes:              []string{"authorization_code", "refresh_token"},
+			RedirectURIs: []string{clientID + "/callback"},
+			// The grants beyond the first two are declared for other authorization servers and are
+			// refused below.
+			GrantTypes: []string{
+				"authorization_code",
+				"refresh_token",
+				"implicit",
+				"urn:ietf:params:oauth:grant-type:device_code",
+				"urn:ietf:params:oauth:grant-type:token-exchange",
+				"urn:ietf:params:oauth:grant-type:jwt-bearer",
+				"client_credentials",
+			},
 			ResponseTypes:           []string{"code"},
 			TokenEndpointAuthMethod: "none",
 		}
@@ -118,8 +144,8 @@ func TestClientIDMetadataResolver_TokenRules(t *testing.T) {
 	})
 }
 
-// TestClientIDMetadataResolver_RefusedGrants pins that a document declaring a grant other than the
-// authorization code and refresh token grants does not resolve, alone or next to an allowed one.
+// TestClientIDMetadataResolver_RefusedGrants pins that a document without the authorization code
+// grant, or with a response type that needs a grant the client does not get, does not resolve.
 func TestClientIDMetadataResolver_RefusedGrants(t *testing.T) {
 	ctx := testResolverContext()
 	for name, document := range map[string]clientRegistrationRequest{
@@ -127,15 +153,15 @@ func TestClientIDMetadataResolver_RefusedGrants(t *testing.T) {
 			GrantTypes:    []string{"implicit"},
 			ResponseTypes: []string{"id_token"},
 		},
-		"implicit next to authorization code": {
+		"implicit response type next to authorization code": {
 			GrantTypes:    []string{"authorization_code", "implicit"},
 			ResponseTypes: []string{"code", "id_token token"},
 		},
 		"device code": {
-			GrantTypes: []string{"authorization_code", "urn:ietf:params:oauth:grant-type:device_code"},
+			GrantTypes: []string{"urn:ietf:params:oauth:grant-type:device_code"},
 		},
 		"token exchange": {
-			GrantTypes: []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"},
+			GrantTypes: []string{"refresh_token", "urn:ietf:params:oauth:grant-type:token-exchange"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

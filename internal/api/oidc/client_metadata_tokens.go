@@ -19,9 +19,10 @@ import (
 //     clientIDMetadataMaxAccessTokenLifetime and its ID tokens at most
 //     clientIDMetadataMaxIDTokenLifetime, whatever the instance or the system configures. A
 //     shorter configured lifetime still applies.
-//   - It may use only the authorization code and refresh token grants. A document that declares
-//     any other grant (implicit, device code, token exchange) does not resolve, so no other grant
-//     can be used with a self-declared client.
+//   - It may use only the authorization code and refresh token grants. One document serves every
+//     authorization server the client talks to, so it may declare grants this one does not offer
+//     to it; they are left out of the resolved client and refused wherever a grant is checked. A
+//     document that does not declare the authorization code grant does not resolve.
 //
 // Registered and dynamically registered clients are not affected: their client IDs are generated
 // and never an https URL, which only a client resolved from a document can have.
@@ -30,21 +31,28 @@ const (
 	clientIDMetadataMaxIDTokenLifetime     = 5 * time.Minute
 )
 
-// clientIDMetadataGrantTypes are the only grant types a document may declare.
+// clientIDMetadataGrantTypes are the only grant types a client resolved from a document may use.
 var clientIDMetadataGrantTypes = []domain.OIDCGrantType{
 	domain.OIDCGrantTypeAuthorizationCode,
 	domain.OIDCGrantTypeRefreshToken,
 }
 
-// cimdGrantTypesAllowed reports whether every grant type a document declares is allowed for a
-// client resolved from it.
-func cimdGrantTypesAllowed(grantTypes []domain.OIDCGrantType) bool {
-	for _, grantType := range grantTypes {
-		if !slices.Contains(clientIDMetadataGrantTypes, grantType) {
-			return false
+// cimdGrantTypes returns the grant types a client resolved from a document gets: those of
+// clientIDMetadataGrantTypes the document declares. Any other value, known or not, is ignored. It
+// reports false when the authorization code grant is not among them, as such a client could not
+// sign anyone in. A document that declares none gets the default of RFC 7591 section 2, the
+// authorization code grant.
+func cimdGrantTypes(declared []string) ([]domain.OIDCGrantType, bool) {
+	if len(declared) == 0 {
+		return []domain.OIDCGrantType{domain.OIDCGrantTypeAuthorizationCode}, true
+	}
+	grantTypes := make([]domain.OIDCGrantType, 0, len(clientIDMetadataGrantTypes))
+	for _, grantType := range clientIDMetadataGrantTypes {
+		if slices.Contains(declared, string(grantTypeToOIDC(grantType))) {
+			grantTypes = append(grantTypes, grantType)
 		}
 	}
-	return true
+	return grantTypes, slices.Contains(grantTypes, domain.OIDCGrantTypeAuthorizationCode)
 }
 
 // cimdTokenSettings returns the token lifetimes of a client resolved from a document, given the
