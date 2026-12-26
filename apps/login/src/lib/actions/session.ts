@@ -13,12 +13,14 @@ import { isEnumerationProtected, loginSettingsLoader } from "@/lib/server/enumer
 import { isClassifiedError } from "@/lib/server/grpc/interceptors/error-classification";
 import { getPublicHost, getPublicHostWithProtocol } from "@/lib/server/host";
 import { createLogger } from "@/lib/server/logger";
+import { mailLinkRequestParams } from "@/lib/server/mail-request-proof";
 import { shouldEnforceMFA } from "@/lib/server/mfa-helper";
+import { passwordChangeRedirect } from "@/lib/server/password-change";
 import { reauthenticate } from "@/lib/server/reauthenticate";
 import { getServiceConfig } from "@/lib/server/service-url";
 import {
+  getSessionValidity,
   hasVerifiedPrimaryFactor,
-  isSessionValid,
   loadSession,
   reportMissingSessionCookie,
   resolveSession,
@@ -147,15 +149,20 @@ export async function continueWithSession({ sessionId, requestId }: ContinueWith
   const loginSettings = await getLoginSettings({ serviceConfig, organization: session.factors.user.organizationId });
 
   // Validate session (including MFA) before completing the flow
-  const valid = await isSessionValid({ serviceConfig, session });
+  const validity = await getSessionValidity({ serviceConfig, session });
 
-  if (!valid) {
+  if (!validity.valid && validity.passwordChange) {
+    // the session passed every check but the required password change: ask for it now
+    return passwordChangeRedirect(session, undefined, requestId);
+  }
+
+  if (!validity.valid) {
     logger.warn("continueWithSession: session is not valid (e.g. MFA not completed), redirecting to re-authenticate", {
       sessionId: session.id,
     });
 
     // Redirect user to re-authenticate (will route to MFA page if password is still valid)
-    return (await reauthenticate(session, requestId)) ?? { error: t("couldNotContinueSession") };
+    return (await reauthenticate(serviceConfig, session, requestId)) ?? { error: t("couldNotContinueSession") };
   }
 
   if (requestId && session.id) {
@@ -245,11 +252,11 @@ function pickSecondFactorChecks(checks?: Checks): Checks | undefined {
  * from the caller. Otherwise anyone could make ZITADEL send a genuine OTP email whose link points
  * to a host of their choice.
  */
-function bindChallengesToHost(
+async function bindChallengesToHost(
   challenges: RequestChallenges | undefined,
   hostWithProtocol: string,
   requestId?: string,
-): RequestChallenges | undefined {
+): Promise<RequestChallenges | undefined> {
   if (!challenges) {
     return undefined;
   }
@@ -262,11 +269,9 @@ function bindChallengesToHost(
 
   if (bound.otpEmail) {
     const basePath = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
-    let urlTemplate = `${hostWithProtocol}${basePath}/otp/email?code={{.Code}}&userId={{.UserID}}&sessionId={{.SessionID}}`;
-
-    if (requestId) {
-      urlTemplate += `&requestId=${encodeURIComponent(requestId)}`;
-    }
+    const urlTemplate =
+      `${hostWithProtocol}${basePath}/otp/email?code={{.Code}}&userId={{.UserID}}&sessionId={{.SessionID}}` +
+      (await mailLinkRequestParams(requestId));
 
     bound.otpEmail = {
       ...bound.otpEmail,
@@ -301,7 +306,7 @@ export async function updateOrCreateSession(options: UpdateSessionCommand) {
     return { error: "Could not get host" }; // Technical error, maybe leave or translate if key exists
   }
 
-  const challenges = bindChallengesToHost(options.challenges, getPublicHostWithProtocol(_headers), requestId);
+  const challenges = await bindChallengesToHost(options.challenges, getPublicHostWithProtocol(_headers), requestId);
 
   let recentSession = sessionId
     ? await getSessionCookieById({ sessionId })
